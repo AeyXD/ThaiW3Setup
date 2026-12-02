@@ -722,6 +722,8 @@ class App(tk.Tk):
             text += "  |  พบ mod ไทยจากที่อื่น (กดติดตั้งเพื่อย้ายออก): " + ", ".join(st.foreign_mods)
         if st and st.modified:
             text += "  |  ไฟล์ mod ถูกเปลี่ยนหลังติดตั้ง กดติดตั้งใหม่"
+        if st and st.game_updated:
+            text += f"  |  เกมอัปเดตแล้ว (v{st.game_version} → v{game.version}) กดติดตั้งใหม่ให้ข้อความใหม่เป็นไทย"
         self.lbl_installed.configure(text=text)
         self.update_compat_state(st.compat if st else [])
         self.lbl_latest.configure(**self._latest_text(path, st if ok else None))

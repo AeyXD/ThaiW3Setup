@@ -86,6 +86,8 @@ class Status:
     foreign_mods: list[str] = field(default_factory=list)
     modified: list[str] = field(default_factory=list)
     compat: list[PatchStatus] = field(default_factory=list)
+    game_version: str = ""  # witcher3.exe version at install time ("" for installs before it was recorded)
+    game_updated: bool = False  # the game's exe changed version since the install: reinstall for its new strings
 
 
 def legacy_mods(game: GameInfo) -> list[Path]:
@@ -226,9 +228,11 @@ def status(game: GameInfo) -> Status:
         return Status(bool(present), mods=present, legacy_mods=legacy, foreign_mods=foreign, compat=compat)
     if not data:
         return Status(True, mods=list(OUR_MODS), legacy_mods=legacy, foreign_mods=foreign, compat=compat)
+    installed_for = data.get("game_version") or ""
     return Status(True, data.get("version", ""), data.get("options"), data.get("installed_at", ""),
                   float(data.get("percent", 0)), data.get("mods", []), legacy, foreign,
-                  modified_files(game, data.get("files") or {}), compat)
+                  modified_files(game, data.get("files") or {}), compat,
+                  installed_for, bool(installed_for and game.version and installed_for != game.version))
 
 
 def _check_writable(mods_dir: Path) -> None:
@@ -515,6 +519,7 @@ def _build_mods(game: GameInfo, opts: InstallOptions, staging: Path, report: Ins
         "version": __version__,
         "installed_at": time.strftime("%Y-%m-%d %H:%M"),
         "edition": game.edition,
+        "game_version": game.version,
         "options": asdict(opts),
         "mods": report.mods,
         "translated": report.translated,
