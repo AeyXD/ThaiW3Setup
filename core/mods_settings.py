@@ -75,7 +75,8 @@ def parse(text: str) -> dict[str, ModSetting]:
             priority = int(sec["priority"]) if sec.get("priority") else None
         except ValueError:
             priority = None
-        out[name.lower()] = ModSetting(sec.get("enabled", "1") != "0", priority)
+        enabled = sec.get("enabled", "1").lower() not in ("0", "false")
+        out[name.lower()] = ModSetting(enabled, priority)
     return out
 
 

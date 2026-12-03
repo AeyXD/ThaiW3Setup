@@ -161,6 +161,30 @@ def _sha1(path: Path) -> str:
     return hashlib.sha1(path.read_bytes()).hexdigest()
 
 
+def game_fingerprint(game: GameInfo) -> str:
+    """Content fingerprint for detecting game updates when witcher3.exe version is hidden (e.g. Xbox app)."""
+    h = hashlib.sha1()
+    found = False
+    en = game.content0 / "en.w3strings"
+    try:
+        h.update(b"en:")
+        h.update(en.read_bytes())
+        found = True
+    except OSError:
+        pass
+    meta = game.path / "content" / "metadata.store"
+    try:
+        size = meta.stat().st_size
+        with open(meta, "rb") as fh:
+            head = fh.read(65536)
+        h.update(f"meta:{size}:".encode())
+        h.update(head)
+        found = True
+    except OSError:
+        pass
+    return h.hexdigest() if found else ""
+
+
 def _file_hashes(root: Path, mods: list[str]) -> dict[str, str]:
     return {f.relative_to(root).as_posix(): _sha1(f)
             for name in mods for f in sorted((root / name).rglob("*")) if f.is_file() and f.name != MANIFEST}
@@ -229,10 +253,16 @@ def status(game: GameInfo) -> Status:
     if not data:
         return Status(True, mods=list(OUR_MODS), legacy_mods=legacy, foreign_mods=foreign, compat=compat)
     installed_for = data.get("game_version") or ""
+    if installed_for and game.version:
+        updated = installed_for != game.version
+    else:
+        recorded_fp = data.get("game_fingerprint") or ""
+        current_fp = game_fingerprint(game) if recorded_fp else ""
+        updated = bool(recorded_fp and current_fp and recorded_fp != current_fp)
     return Status(True, data.get("version", ""), data.get("options"), data.get("installed_at", ""),
                   float(data.get("percent", 0)), data.get("mods", []), legacy, foreign,
                   modified_files(game, data.get("files") or {}), compat,
-                  installed_for, bool(installed_for and game.version and installed_for != game.version))
+                  installed_for, updated)
 
 
 def _check_writable(mods_dir: Path) -> None:
@@ -520,6 +550,7 @@ def _build_mods(game: GameInfo, opts: InstallOptions, staging: Path, report: Ins
         "installed_at": time.strftime("%Y-%m-%d %H:%M"),
         "edition": game.edition,
         "game_version": game.version,
+        "game_fingerprint": game_fingerprint(game),
         "options": asdict(opts),
         "mods": report.mods,
         "translated": report.translated,

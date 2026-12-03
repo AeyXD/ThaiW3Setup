@@ -29,6 +29,10 @@ MOD = COMPAT_MODS["inkandiron"]
 # mods.settings: lower Priority wins, unlisted mods load after listed ones
 s = parse("[modInkAndIronUI]\nEnabled=1\nPriority=3\n\n[mod0000_ThaiPatch_InkAndIron]\nEnabled=0\nPriority=9\n")
 assert s["modinkandironui"] == ModSetting(True, 3) and s["mod0000_thaipatch_inkandiron"] == ModSetting(False, 9)
+# Patch 5.02 writes boolean Enabled=false / Enabled=true in addition to 0 / 1
+s_bool = parse("[modA]\nEnabled=false\n[modB]\nEnabled=False\n[modC]\nEnabled=true\n")
+assert s_bool["moda"] == ModSetting(False, None) and s_bool["modb"] == ModSetting(False, None)
+assert s_bool["modc"] == ModSetting(True, None)
 assert loses_to("mod0000_ThaiPatch_InkAndIron", ["modInkAndIronUI", "modInkAndIronHUD"], s) == ["modInkAndIronUI"]
 assert loses_to("mod0000_ThaiPatch_InkAndIron", ["modInkAndIronUI"], {}) == [], "name order: mod0000_ wins"
 assert loses_to("mod0000_X", ["modA"], parse("[modA]\nPriority=1\n")) == ["modA"], "listed beats unlisted"
