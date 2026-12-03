@@ -2,14 +2,18 @@
 from __future__ import annotations
 
 import configparser
+import dataclasses
 import getpass
 import json
 import os
 import platform
 import re
+import urllib.parse
 import urllib.request
+import uuid
 from datetime import datetime
 from pathlib import Path
+from typing import Sequence
 
 from . import __version__
 from .game_detect import EDITION_UNKNOWN, GameInfo, identify
@@ -18,7 +22,9 @@ from .installer import (MOD_SCRIPT, MOD_TEXT, OUR_MODS, PATCH_MODS, foreign_thai
                         script_overlaps, status, strings_have_thai)
 from .mods_settings import documents_dir, settings_paths
 from .net import urlopen
+from .osutil import WINDOWS
 from .paths import app_data_dir
+from .report_guide import Attachment, QuickFixHint, format_size, get_category
 
 # Cloudflare Worker in worker/; THAIW3_REPORT_URL overrides it for testing
 REPORT_URL = "https://thaiw3setup-report.owltoool.workers.dev/report"
@@ -28,6 +34,7 @@ LOG_LINES = 80
 STRING_LANGS = ("tr", "en")
 USER_SETTINGS_FILES = ("dx12user.settings", "user.settings")
 HUD_KEYS = ("HudVisibility", "HudSize", "OnelinersModule", "SubtitleScale", "DialogChoiceScale", "OnelinerScale", "NPCNames")
+GAMEPLAY_MOD_KEYS = ("ModioEnabled", "DisableModVerification", "DisableRestartPopups")
 CONTACT_MAX = 200
 # right after "created:", inside the first lines the Worker reads into metadata
 CONTACT_LINE = 3
@@ -69,7 +76,7 @@ def _decode_ini(data: bytes) -> str:
 
 
 def _summarize_user_settings(text: str) -> list[str]:
-    """Only the Localization and subtitle/HUD entries from user.settings / dx12user.settings."""
+    """Only the Localization, subtitle/HUD, and Mods entries from user.settings / dx12user.settings."""
     parser = configparser.ConfigParser(strict=False, interpolation=None)
     parser.optionxform = str
     try:
@@ -89,7 +96,18 @@ def _summarize_user_settings(text: str) -> list[str]:
         items = [f"{by_lower[k.lower()][0]}={by_lower[k.lower()][1]}" for k in HUD_KEYS if k.lower() in by_lower]
         if items:
             out.append("Hud: " + ", ".join(items))
-    return out or ["(no Localization/Hud entries)"]
+    mods = sections.get("contentmanager/mods")
+    if mods:
+        items = [f"{k}={v.strip()}" for k, v in mods.items()]
+        if items:
+            out.append("ContentManager/Mods: " + ", ".join(items))
+    gameplay = sections.get("gameplay")
+    if gameplay:
+        by_lower = {k.lower(): (k, v.strip()) for k, v in gameplay.items()}
+        items = [f"{by_lower[k.lower()][0]}={by_lower[k.lower()][1]}" for k in GAMEPLAY_MOD_KEYS if k.lower() in by_lower]
+        if items:
+            out.append("Gameplay (mods): " + ", ".join(items))
+    return out or ["(no Localization/Hud/Mods entries)"]
 
 
 def _user_settings_lines(game: GameInfo | None) -> list[str]:
@@ -213,7 +231,21 @@ def format_contact(kind: str, value: str) -> str:
     return (f"{kind}: {value}" if kind else value)[:CONTACT_MAX]
 
 
-def collect_details(game_path: str) -> str:
+def _options_dict(options: object) -> dict | None:
+    if options is None:
+        return None
+    if isinstance(options, dict):
+        return options
+    if dataclasses.is_dataclass(options) and not isinstance(options, type):
+        return dataclasses.asdict(options)
+    return None
+
+
+def collect_details(
+    game_path: str,
+    current_options: object = None,
+    quick_fixes: Sequence[QuickFixHint] | None = None,
+) -> str:
     """The slow part of a report (scans the game folder, takes seconds); does not depend on note or contact."""
     game = identify(game_path) if game_path else None
     lines: list[str] = []
@@ -239,6 +271,14 @@ def collect_details(game_path: str) -> str:
             lines.append("(no mods folder)")
         dlc = game.path / "dlc"
         lines += ["", "[dlc]", ", ".join(sorted(d.name for d in dlc.iterdir() if d.is_dir())) if dlc.is_dir() else "(none)"]
+    opts_dict = _options_dict(current_options)
+    if opts_dict is not None:
+        lines += ["", "[current app options]", _options_summary(opts_dict)]
+    if WINDOWS:
+        in_onedrive = "onedrive" in str(documents_dir()).lower()
+        lines += ["", f"onedrive documents: {'yes' if in_onedrive else 'no'}"]
+    if quick_fixes:
+        lines += ["", "[quick check hints]"] + [f"- ({h.code}) {h.title}" for h in quick_fixes]
     for path in _mods_settings_paths(game):
         lines += ["", f"[mods.settings] {path}"]
         try:
@@ -252,15 +292,59 @@ def collect_details(game_path: str) -> str:
     return _redact("\n".join(lines))
 
 
-def compose_report(details: str, note: str = "", contact: str = "") -> str:
-    """Header, note and contact around details from collect_details; cheap enough to run on every keystroke."""
+def _summary_line(note: str) -> str:
+    single = re.sub(r"\s+", " ", note).strip()
+    return single[:100]
+
+
+def compose_report(
+    details: str,
+    note: str = "",
+    contact: str = "",
+    category_id: str = "",
+    answers: dict[str, str] | None = None,
+    captured_error: str = "",
+    attachments: Sequence[Attachment] = (),
+) -> str:
+    """Header, structured Q&A, note and contact around details from collect_details."""
+    cat = get_category(category_id) if category_id else None
     lines = [MAGIC,
              f"app: {__version__}",
              f"created: {datetime.now().astimezone().isoformat(timespec='seconds')}",
              f"windows: {platform.platform()}",
              f"documents: {documents_dir()}"]
+    if cat is not None:
+        lines.append(f"category: {cat.id} ({cat.label})")
+    elif category_id:
+        lines.append(f"category: {category_id}")
+    if note.strip():
+        lines.append(f"summary: {_summary_line(note)}")
+    if attachments:
+        lines.append(f"attachments: {len(attachments)}")
+
+    if cat is not None:
+        lines += ["", "[problem category]", f"{cat.label} ({cat.id})"]
+    if answers:
+        ans_lines: list[str] = []
+        if cat is not None:
+            for q in cat.questions:
+                val = (answers.get(q.key) or "").strip()
+                if val:
+                    ans_lines.append(f"- {q.label} {val}")
+        else:
+            for k, val in answers.items():
+                if val.strip():
+                    ans_lines.append(f"- {k}: {val.strip()}")
+        if ans_lines:
+            lines += ["", "[guided answers]"] + ans_lines
+    if captured_error.strip():
+        lines += ["", "[captured error]", captured_error.strip()]
     if note.strip():
         lines += ["", "[user note]", note.strip()]
+    if attachments:
+        lines += ["", "[attachments]"] + [
+            f"- {a.name} ({format_size(a.size)}, {a.content_type})" for a in attachments
+        ]
     lines.append("")
     text = _redact("\n".join(lines)) + "\n" + details
     if contact:
@@ -273,16 +357,67 @@ def compose_report(details: str, note: str = "", contact: str = "") -> str:
     return text
 
 
-def build_report(game_path: str, note: str = "", contact: str = "") -> str:
-    return compose_report(collect_details(game_path), note, contact)
+def build_report(
+    game_path: str,
+    note: str = "",
+    contact: str = "",
+    category_id: str = "",
+    answers: dict[str, str] | None = None,
+    captured_error: str = "",
+    attachments: Sequence[Attachment] = (),
+    current_options: object = None,
+) -> str:
+    return compose_report(
+        collect_details(game_path, current_options=current_options),
+        note=note,
+        contact=contact,
+        category_id=category_id,
+        answers=answers,
+        captured_error=captured_error,
+        attachments=attachments,
+    )
 
 
-def send_report(text: str, timeout: float = 30) -> str:
-    """Upload the report; returns the id the Worker assigned."""
+def _encode_multipart(text: str, attachments: Sequence[Attachment]) -> tuple[bytes, str]:
+    """Build a multipart/form-data body carrying the report text and binary attachments."""
+    boundary = f"ThaiW3Report-{uuid.uuid4().hex}"
+    chunks: list[bytes] = []
+    b_bound = boundary.encode("ascii")
+
+    # Report text part
+    chunks.append(b"--" + b_bound + b"\r\n")
+    chunks.append(b'Content-Disposition: form-data; name="report"\r\n')
+    chunks.append(b"Content-Type: text/plain; charset=utf-8\r\n\r\n")
+    chunks.append(text.encode("utf-8"))
+    chunks.append(b"\r\n")
+
+    # Binary attachment parts
+    for idx, att in enumerate(attachments, start=1):
+        ascii_name = re.sub(r"[^A-Za-z0-9._-]+", "_", att.name).strip("_") or f"file_{idx}"
+        quoted_utf8 = urllib.parse.quote(att.name, safe="")
+        chunks.append(b"--" + b_bound + b"\r\n")
+        chunks.append(
+            f'Content-Disposition: form-data; name="file"; filename="{ascii_name}"; '
+            f"filename*=UTF-8''{quoted_utf8}\r\n".encode("ascii")
+        )
+        chunks.append(f"Content-Type: {att.content_type}\r\n\r\n".encode("ascii"))
+        chunks.append(att.data)
+        chunks.append(b"\r\n")
+
+    chunks.append(b"--" + b_bound + b"--\r\n")
+    return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
+
+
+def send_report(text: str, attachments: Sequence[Attachment] = (), timeout: float = 60) -> str:
+    """Upload the report (and optional attachments); returns the id the Worker assigned."""
     url = report_url()
     if not url:
         raise RuntimeError("report server not configured")
-    req = urllib.request.Request(url, data=text.encode("utf-8"), method="POST", headers={
-        "Content-Type": "text/plain; charset=utf-8", "User-Agent": f"ThaiW3Setup/{__version__}"})
+    if attachments:
+        payload, content_type = _encode_multipart(text, attachments)
+    else:
+        payload, content_type = text.encode("utf-8"), "text/plain; charset=utf-8"
+    req = urllib.request.Request(url, data=payload, method="POST", headers={
+        "Content-Type": content_type, "User-Agent": f"ThaiW3Setup/{__version__}"})
     with urlopen(req, timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))["id"]

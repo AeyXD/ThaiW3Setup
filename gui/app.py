@@ -54,7 +54,8 @@ T_ONEDRIVE_WARNING = ("\u0e02\u0e49\u0e2d\u0e04\u0e27\u0e23\u0e17\u0e23\u0e32\u0
 T_DONE = "\u0e15\u0e34\u0e14\u0e15\u0e31\u0e49\u0e07\u0e40\u0e2a\u0e23\u0e47\u0e08\u0e41\u0e25\u0e49\u0e27"
 T_DONE_NOTICE = (f"{T_DONE} \u0e16\u0e49\u0e32\u0e20\u0e32\u0e29\u0e32\u0e43\u0e19\u0e40\u0e01\u0e21\u0e22\u0e31\u0e07\u0e44\u0e21\u0e48\u0e40\u0e1b\u0e25\u0e35\u0e48\u0e22\u0e19 "
                  "\u0e43\u0e2b\u0e49\u0e40\u0e02\u0e49\u0e32 \u0e15\u0e31\u0e49\u0e07\u0e04\u0e48\u0e32 > \u0e20\u0e32\u0e29\u0e32 > \u0e44\u0e17\u0e22")
-T_REPORT_BUTTON = "\u0e2a\u0e48\u0e07\u0e23\u0e32\u0e22\u0e07\u0e32\u0e19\u0e1b\u0e31\u0e0d\u0e2b\u0e32..."
+T_REPORT_BUTTON = "แจ้งปัญหา"
+T_REPORT_TOOLTIP = "แจ้งปัญหาการใช้งาน หรือแนบรูป/ไฟล์ให้ทีมงานช่วยดู"
 T_EXPORT_BUTTON = "สร้างไฟล์ไว้ copy เอง..."
 T_EXPORT_ZIP_BUTTON = "สร้างไฟล์ zip ไว้ copy เอง..."
 T_EXPORTED = "สร้างไฟล์เสร็จแล้ว"
@@ -79,6 +80,7 @@ class App(tk.Tk):
         style.configure(".", font=UI_FONT)
         style.configure(BIG_BUTTON, font=UI_BOLD, padding=(18, 7))
         style.configure("Icon.TButton", padding=(7, 7))
+        style.configure("Report.TButton", font=UI_BOLD, padding=(12, 7))
         style.configure("Danger.TButton", padding=(12, 7))
         style.configure("Split.TButton", padding=(3, 7))
         style.configure("TNotebook.Tab", padding=(16, 6))
@@ -314,12 +316,22 @@ class App(tk.Tk):
         left = ttk.Frame(bottom)
         left.grid(row=2, column=0, sticky="w")
         for name, label, command in (("update", "ตรวจสอบอัปเดต", lambda: self.check_update(manual=True)),
-                                     ("bug_report", T_REPORT_BUTTON, self.open_report),
                                      ("folder_open", "เปิดโฟลเดอร์ mods", self.open_mods)):
             image = ttk_image(self, name, ICON_SIZE)
             btn = ttk.Button(left, image=image, text="" if image else label, style="Icon.TButton", command=command)
             btn.pack(side="left", padx=(0, 4))
             Tooltip(btn, label.rstrip("."))
+        report_icon = ttk_image(self, "bug_report", ICON_SIZE, P.warn)
+        self.btn_report = ttk.Button(
+            left,
+            text=T_REPORT_BUTTON,
+            image=report_icon,
+            compound="left",
+            style="Report.TButton",
+            command=self.open_report,
+        )
+        self.btn_report.pack(side="left", padx=(4, 0), fill="y")
+        Tooltip(self.btn_report, T_REPORT_TOOLTIP)
 
         right = ttk.Frame(bottom)
         right.grid(row=2, column=1, sticky="e")
@@ -544,10 +556,26 @@ class App(tk.Tk):
         on = sum(1 for s in sheets if s.get("enabled"))
         self.lbl_custom.configure(text=f"เปิดใช้ {on} จาก {len(sheets)} ไฟล์ (ไม่นับแท็บ{T_TAB_NAMES})")
 
-    def open_report(self):
+    def open_report(self, initial_category: str | None = None, captured_error: str | None = None):
         from gui.report_dialog import ReportDialog
 
-        ReportDialog(self, self.v_game.get().strip())
+        ReportDialog(
+            self,
+            self.v_game.get().strip(),
+            current_options=self.current_options(),
+            initial_category=initial_category,
+            captured_error=captured_error,
+        )
+
+    def show_error_report(self, message: str, captured_error: str):
+        from gui.report_dialog import show_error_with_report
+
+        show_error_with_report(
+            self,
+            APP_TITLE,
+            message,
+            on_report=lambda: self.open_report(initial_category="install", captured_error=captured_error),
+        )
 
     def open_custom(self):
         from gui.custom_dialog import CustomSheetsDialog
@@ -723,7 +751,8 @@ class App(tk.Tk):
         if st and st.modified:
             text += "  |  ไฟล์ mod ถูกเปลี่ยนหลังติดตั้ง กดติดตั้งใหม่"
         if st and st.game_updated:
-            text += f"  |  เกมอัปเดตแล้ว (v{st.game_version} → v{game.version}) กดติดตั้งใหม่ให้ข้อความใหม่เป็นไทย"
+            ver = f" (v{st.game_version} → v{game.version})" if st.game_version and game.version else ""
+            text += f"  |  เกมอัปเดตแล้ว{ver} กดติดตั้งใหม่ให้ข้อความใหม่เป็นไทย"
         self.lbl_installed.configure(text=text)
         self.update_compat_state(st.compat if st else [])
         self.lbl_latest.configure(**self._latest_text(path, st if ok else None))
@@ -894,7 +923,10 @@ class App(tk.Tk):
             return
         except OSError as exc:
             log.warning("uninstall failed: %s", exc)
-            messagebox.showerror(APP_TITLE, f"ถอนการติดตั้งไม่สำเร็จ: {exc}\nลองปิดเกมก่อนแล้วลองใหม่", parent=self)
+            self.show_error_report(
+                f"ถอนการติดตั้งไม่สำเร็จ: {exc}\nลองปิดเกมก่อนแล้วลองใหม่",
+                f"uninstall failed: {exc}",
+            )
             return
         self.v_status.set("ถอนการติดตั้งแล้ว: " + (", ".join(removed) or "-"))
         self.progress["value"] = 0
@@ -969,8 +1001,10 @@ class App(tk.Tk):
                 elif kind == "export_error":
                     self.set_busy(False)
                     self.v_status.set("สร้างไฟล์ไม่สำเร็จ")
-                    messagebox.showerror(APP_TITLE, f"สร้างไฟล์ไม่สำเร็จ:\n{event[1]}\n\nดูรายละเอียดได้ที่ {log_path()}",
-                                         parent=self)
+                    self.show_error_report(
+                        f"สร้างไฟล์ไม่สำเร็จ:\n{event[1]}",
+                        f"export failed: {event[1]}",
+                    )
                 elif kind == "permission":
                     self.set_busy(False)
                     self.v_status.set(event[1])
@@ -978,8 +1012,10 @@ class App(tk.Tk):
                 elif kind == "error":
                     self.set_busy(False)
                     self.v_status.set("ติดตั้งไม่สำเร็จ")
-                    messagebox.showerror(APP_TITLE, f"ติดตั้งไม่สำเร็จ:\n{event[1]}\n\nดูรายละเอียดได้ที่ {log_path()}",
-                                         parent=self)
+                    self.show_error_report(
+                        f"ติดตั้งไม่สำเร็จ:\n{event[1]}",
+                        f"install failed: {event[1]}",
+                    )
         except queue.Empty:
             pass
         self.after(100, self.poll_events)

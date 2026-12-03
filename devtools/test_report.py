@@ -63,7 +63,7 @@ assert "(empty)" not in mods, mods
 empty = Path(tempfile.mkdtemp())
 assert report._mods_listing(empty) == ["(empty)"]
 
-# user.settings summary keeps Localization and subtitle/HUD keys and drops unrelated sections
+# user.settings summary keeps Localization, subtitle/HUD, and Mods keys and drops unrelated sections
 sample_ini = """\
 [Rendering]
 Resolution=1920x1080
@@ -77,13 +77,190 @@ OnelinersModule=false
 SubtitleScale=4
 DialogChoiceScale=0
 MinimapRotation=true
+[ContentManager/Mods]
+Enabled=true
+EnabledLocal=false
+EnabledWorkshop=true
+[Gameplay]
+AutosaveTimeInterval=10
+ModioEnabled=true
+DisableModVerification=false
 """
 summary = report._summarize_user_settings(sample_ini)
 assert summary == [
     "Localization: RequestedTextLanguage=TR, RequestedSpeechLanguage=EN, Subtitles=false",
     "Hud: HudVisibility=true, OnelinersModule=false, SubtitleScale=4, DialogChoiceScale=0",
+    "ContentManager/Mods: Enabled=true, EnabledLocal=false, EnabledWorkshop=true",
+    "Gameplay (mods): ModioEnabled=true, DisableModVerification=false",
 ], summary
-assert report._summarize_user_settings("[Rendering]\nFoo=1\n") == ["(no Localization/Hud entries)"]
+assert report._summarize_user_settings("[Rendering]\nFoo=1\n") == ["(no Localization/Hud/Mods entries)"]
+
+# --- guided validation & anti-vague guard ---
+from core.report_guide import (
+    CATEGORIES,
+    MAX_ATTACHMENTS,
+    diagnose_quick_fixes,
+    prepare_attachment,
+    prepare_clipboard_image,
+    validate_report_input,
+)
+
+assert len(CATEGORIES) == 7
+r_no_cat = validate_report_input("", {}, "ข้อความยาวพอสมควรแต่อย่าลืมเลือกหมวดก่อน")
+assert not r_no_cat.ok and r_no_cat.field == "category", r_no_cat
+
+r_no_ans = validate_report_input("no_thai", {"what_shows": "เป็นภาษาอังกฤษทั้งหมด"}, "กดติดตั้งแล้วเข้าเกมตั้งค่าเป็นภาษาไทยแล้วแต่ซับยังเป็นอังกฤษ")
+assert not r_no_ans.ok and r_no_ans.field.startswith("question:"), r_no_ans
+
+full_answers = {
+    "what_shows": "เป็นภาษาอังกฤษทั้งหมด (ทั้งเมนูและซับบทพูด)",
+    "game_lang_set": 'เปลี่ยนเป็น "ไทย" ในเกมแล้ว',
+    "store": "Steam",
+}
+for bad_note in (
+    "",
+    "ใช้ไม่ได้",
+    "ไม่ขึ้นภาษาไทย",
+    "ลงแล้วใช้ไม่ได้",
+    "ลงแล้วใช้ไม่ได้ครับ",
+    "ลงแล้วใช้ไม่ได้ ไม่ขึ้นภาษาไทย ช่วยหน่อยครับ",
+    "ลงแล้วไม่ขึ้นภาษาไทยเลยครับ แอดมินช่วยดูให้หน่อย",
+    "กกกกกกกกกกกกกกกกกกกกกกกกกก",
+    "....................!!!!",
+    "121212121212121212121212",
+):
+    res = validate_report_input("no_thai", full_answers, bad_note)
+    assert not res.ok and res.field == "note", (bad_note, res)
+
+good_note = "กดติดตั้งเสร็จแล้ว เข้าเกมผ่าน Steam ไปตั้งค่าเลือกคำว่า ไทย แล้ว แต่พอโหลดเซฟเข้ามาเมนูและซับยังเป็นอังกฤษทั้งหมด"
+res_ok = validate_report_input("no_thai", full_answers, good_note)
+assert res_ok.ok, res_ok
+
+# --- quick-fix auto-check ---
+hints_empty = diagnose_quick_fixes("")
+assert any(h.code == "game_folder" for h in hints_empty), hints_empty
+
+hints_fake = diagnose_quick_fixes(str(game))
+# fake game folder is missing real version / not installed + has conflicts
+assert any(h.code in ("game_folder", "not_installed", "conflicting_mods") for h in hints_fake), hints_fake
+for h in hints_empty + hints_fake:
+    low = (h.title + " " + h.body).lower()
+    for jargon in ("w3strings", "redswf", "mods.settings", "traceback"):
+        assert jargon not in low, f"technical jargon leaked into quick-fix hint: {h}"
+
+# --- attachments: compression, limits, and type guard ---
+from PIL import Image
+import http.server
+import threading
+
+att_dir = Path(tempfile.mkdtemp())
+big_png = att_dir / f"shot_{getpass.getuser()}_big.png"
+Image.new("RGB", (2600, 1600), (40, 80, 120)).save(big_png)
+att_img = prepare_attachment(big_png)
+assert att_img.is_image and att_img.size > 0
+assert getpass.getuser().lower() not in att_img.name.lower() or len(getpass.getuser()) < 3
+with Image.open(report.io.BytesIO(att_img.data) if hasattr(report, "io") else __import__("io").BytesIO(att_img.data)) as out_im:
+    assert max(out_im.size) <= 1920, out_im.size
+
+# clipboard image
+clip_att = prepare_clipboard_image(Image.new("RGB", (800, 600), (200, 100, 50)), [att_img], index=1)
+assert clip_att.name.startswith("screenshot_1.") and clip_att.is_image
+
+# disallowed extensions (.exe, .svg)
+for bad_name in ("evil.exe", "xss.svg", "page.html"):
+    bad_p = att_dir / bad_name
+    bad_p.write_bytes(b"hello")
+    try:
+        prepare_attachment(bad_p)
+        raise AssertionError(f"should reject {bad_name}")
+    except ValueError:
+        pass
+
+# allowed text file + max 5 files cap
+txt_p = att_dir / "notes.txt"
+txt_p.write_text("hello log", encoding="utf-8")
+att_txt = prepare_attachment(txt_p)
+assert not att_txt.is_image and att_txt.name == "notes.txt"
+try:
+    prepare_attachment(txt_p, [att_txt] * MAX_ATTACHMENTS)
+    raise AssertionError("should reject 6th attachment")
+except ValueError:
+    pass
+
+# structured compose_report includes headers & sections while preserving contact at line 3
+structured = compose_report(
+    details,
+    note=good_note,
+    contact=contact,
+    category_id="no_thai",
+    answers=full_answers,
+    captured_error="sample error text",
+    attachments=[att_img, att_txt],
+)
+s_lines = structured.splitlines()
+assert s_lines[2].startswith("created:") and s_lines[3] == f"contact: {contact}", s_lines[:8]
+assert any(l.startswith("category: no_thai") for l in s_lines[:20]), s_lines[:20]
+assert any(l.startswith("summary:") for l in s_lines[:20]), s_lines[:20]
+assert any(l == "attachments: 2" for l in s_lines[:20]), s_lines[:20]
+for marker in ("[problem category]", "[guided answers]", "[captured error]", "[user note]", "[attachments]"):
+    assert marker in structured, marker
+
+# current_options included in collect_details
+from core.options import InstallOptions
+det_with_opts = collect_details(GAME, current_options=InstallOptions())
+assert "[current app options]" in det_with_opts
+
+# mock HTTP server verifies multipart/form-data upload end-to-end
+captured_req: dict = {}
+
+
+class _Handler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        captured_req["content_type"] = self.headers.get("Content-Type", "")
+        captured_req["body"] = self.rfile.read(length)
+        self.send_response(201)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(b'{"id":"mock1234"}')
+
+    def log_message(self, *_args):
+        pass
+
+
+server = http.server.HTTPServer(("127.0.0.1", 0), _Handler)
+port = server.server_address[1]
+t = threading.Thread(target=server.serve_forever, daemon=True)
+t.start()
+try:
+    os.environ["THAIW3_REPORT_URL"] = f"http://127.0.0.1:{port}/report"
+    rid = send_report(structured, attachments=[att_img, att_txt])
+    assert rid == "mock1234", rid
+    assert captured_req["content_type"].startswith("multipart/form-data; boundary="), captured_req["content_type"]
+    assert b'name="report"' in captured_req["body"]
+    assert b'name="file"' in captured_req["body"]
+    assert b"hello log" in captured_req["body"]
+    assert att_img.data in captured_req["body"]
+    print("multipart upload mock ok")
+finally:
+    server.shutdown()
+    server.server_close()
+
+# friendly upload errors never leak raw English server messages
+import io as _io
+from gui.report_dialog import _friendly_upload_error
+
+def _http_err(code: int, payload: str) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("http://example/report", code, "err", {}, _io.BytesIO(payload.encode("utf-8")))
+
+msg_old_worker = _friendly_upload_error(_http_err(400, '{"error":"not a ThaiW3Setup report"}'), has_attachments=True)
+assert "ยังไม่เปิดรับไฟล์แนบ" in msg_old_worker and "ThaiW3Setup report" not in msg_old_worker, msg_old_worker
+msg_bad_type = _friendly_upload_error(_http_err(400, '{"error":"unsupported attachment type: .exe"}'), has_attachments=True)
+assert "ไม่รองรับ" in msg_bad_type and "unsupported" not in msg_bad_type, msg_bad_type
+msg_rate = _friendly_upload_error(_http_err(429, '{"error":"too many reports"}'))
+assert "ถี่เกินไป" in msg_rate, msg_rate
+msg_500 = _friendly_upload_error(_http_err(500, "internal error"))
+assert "ขัดข้องชั่วคราว" in msg_500 and "500" not in msg_500, msg_500
 
 os.environ["THAIW3_REPORT_URL"] = "http://127.0.0.1:8787/report"
 try:
