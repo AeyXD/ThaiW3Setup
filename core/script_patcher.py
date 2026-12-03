@@ -255,12 +255,14 @@ DIALOG_SPEAKER_FN = """\
 	private var m_spk_unsure	: bool;
 	private var m_prev_same		: bool;
 	private var m_choices_alt	: bool;
+	private var m_sent_on		: bool;
 	private var m_hdr_on		: bool;
 	private var m_hdr_saved		: bool;
 	private var m_hdr_x0		: float;
 	private var m_hdr_y0		: float;
 	default m_spk_wait = 0.0;
 	default m_spk_unsure = false;
+	default m_sent_on = false;
 
 	private function ModThaiFindSpeaker() : CActor
 	{{
@@ -346,10 +348,12 @@ DIALOG_SPEAKER_FN = """\
 		ModThaiHeaderOff();
 		if ( m_spk_raw == "" || alternativeUI || theGame.isDialogDisplayDisabled )
 		{{
+			m_sent_on = ( m_spk_raw != "" && !theGame.isDialogDisplayDisabled );
 			m_fxSentenceSetSFF.InvokeSelfOneArg( FlashArgString( text ) );
 			ModThaiPlace( GetModuleFlash() );
 			return;
 		}}
+		m_sent_on = true;
 		actor = ModThaiFindSpeaker();
 		prefix = ModThaiSpeakerPrefix( actor );
 		m_spk_last = prefix;
@@ -387,6 +391,7 @@ DIALOG_SPEAKER_FN = """\
 			ModThaiHeaderOff();
 			return;
 		}}
+		m_spk_wait = 0.0;
 		m_hdr_on = true;
 		ModThaiHeaderTick();
 	}}
@@ -404,7 +409,7 @@ DIALOG_SPEAKER_FN = """\
 		var sx		: float;
 		var sy		: float;
 
-		if ( !m_hdr_on )
+		if ( !m_hdr_on || m_sent_on )
 		{{
 			return;
 		}}
@@ -494,7 +499,7 @@ DIALOG_SPEAKER_TICK = """\
 		var actor	: CActor;
 		var prefix	: string;
 
-		if ( m_spk_wait > 0.0 )
+		if ( m_spk_wait > 0.0 && !m_hdr_on )
 		{
 			m_spk_wait = m_spk_wait - timeDelta;
 			if ( m_spk_last == "" )
@@ -568,6 +573,22 @@ DIALOG_CHOICE_ACCEPTED = """\
 			// mod thai
 			ModThaiHeaderOff();
 			// mod thai
+"""
+
+DIALOG_TIMEOUT_HIDE = """\
+		// mod thai
+		ModThaiHeaderOff();
+		// mod thai
+"""
+
+DIALOG_SENTENCE_HIDE = """\
+		// mod thai
+		if ( !ep1hack )
+		{
+			m_sent_on = false;
+		}
+		m_spk_wait = 0.0;
+		// mod thai
 """
 
 
@@ -661,7 +682,7 @@ def _edits(name: str, o: ScriptOptions) -> list[Edit]:
             Edit("after", r"^\s*ep1hack = false;", "\t\t// mod thai\n\t\tm_spk_raw = text;\n\t\t// mod thai\n"),
             Edit("after", r"^\s*event OnTick\( timeDelta : float \)\s*$", "{\n" + DIALOG_SPEAKER_TICK,
                  replacement="{"),
-            Edit("before", r"^\s*if\(!ep1hack\)\s*$", "\t\t// mod thai\n\t\tm_spk_wait = 0.0;\n\t\t// mod thai\n"),
+            Edit("before", r"^\s*if\(!ep1hack\)\s*$", DIALOG_SENTENCE_HIDE),
             Edit("after", r"^\s*function OnDialogPreviousSentenceSet\( text : string \)\s*$", "{\n" + DIALOG_PREVIOUS_SAME,
                  replacement="{"),
             Edit("replace_line", r"^\s*m_fxPreviousSentenceSetSFF\.InvokeSelfOneArg\( FlashArgString\( text \) \);",
@@ -670,6 +691,7 @@ def _edits(name: str, o: ScriptOptions) -> list[Edit]:
             Edit("before", r'^\s*flashValueStorage\.SetFlashArray\( "hud\.dialog\.choices", choiceFlashArray \);',
                  DIALOG_CHOICES_HEADER),
             Edit("after", r"^\s*system\.SendSignal\( SSST_Accept, index \);", DIALOG_CHOICE_ACCEPTED, count=2),
+            Edit("after", r"^\s*m_fxChoiceTimeoutHideSFF\.InvokeSelf\(\);", DIALOG_TIMEOUT_HIDE),
         ]
         return edits
     if name == "hudModuleOneliners.ws":

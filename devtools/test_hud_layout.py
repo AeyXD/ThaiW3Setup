@@ -101,7 +101,12 @@ def test_choice_speaker():
         header = dlg.index("ModThaiHeaderSet( choices.Size() > 0 );")
         assert dlg.index("private function SendDialogChoicesToUI(") < header < dlg.index('"hud.dialog.choices"')
         assert dlg.count("system.SendSignal( SSST_Accept, index );\n\t\t\t// mod thai\n\t\t\tModThaiHeaderOff();") >= 1
-        assert dlg.count("ModThaiHeaderOff();") == 4  # choices hidden, new line, two accept paths
+        assert dlg.count("ModThaiHeaderOff();") == 5  # choices hidden, new line, two accept paths, choice timeout hidden
+        assert "if ( !m_hdr_on || m_sent_on )" in dlg
+        assert "m_sent_on = ( m_spk_raw != \"\" && !theGame.isDialogDisplayDisabled );" in dlg
+        assert "if ( !ep1hack )\n\t\t{\n\t\t\tm_sent_on = false;\n\t\t}" in dlg
+        assert "if ( m_spk_wait > 0.0 && !m_hdr_on )" in dlg
+        assert "m_fxChoiceTimeoutHideSFF.InvokeSelf();\n\t\t// mod thai\n\t\tModThaiHeaderOff();" in dlg
         sentence = dlg.index("private function ModThaiSentenceSet(")
         assert dlg.index("ModThaiHeaderOff();", sentence) < dlg.index("m_fxSentenceSetSFF.InvokeSelfOneArg", sentence)
         tick = dlg.index("event OnTick( timeDelta : float )")

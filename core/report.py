@@ -1,6 +1,7 @@
 """Problem report: game version, installed mods, conflicts and mods.settings, sent to the report Worker."""
 from __future__ import annotations
 
+import configparser
 import getpass
 import json
 import os
@@ -25,6 +26,8 @@ MAGIC = "ThaiW3Setup report"
 MAX_BYTES = 200 * 1024
 LOG_LINES = 80
 STRING_LANGS = ("tr", "en")
+USER_SETTINGS_FILES = ("dx12user.settings", "user.settings")
+HUD_KEYS = ("HudVisibility", "HudSize", "OnelinersModule", "SubtitleScale", "DialogChoiceScale", "OnelinerScale", "NPCNames")
 CONTACT_MAX = 200
 # right after "created:", inside the first lines the Worker reads into metadata
 CONTACT_LINE = 3
@@ -57,6 +60,62 @@ def _launcher_config(game: GameInfo) -> str:
 
 def _mods_settings_paths(game: GameInfo | None = None) -> list[Path]:
     return settings_paths(game.path if game is not None else None)
+
+
+def _decode_ini(data: bytes) -> str:
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16")
+    return data.decode("utf-8-sig", errors="replace")
+
+
+def _summarize_user_settings(text: str) -> list[str]:
+    """Only the Localization and subtitle/HUD entries from user.settings / dx12user.settings."""
+    parser = configparser.ConfigParser(strict=False, interpolation=None)
+    parser.optionxform = str
+    try:
+        parser.read_string(text)
+    except configparser.Error as exc:
+        return [f"(unreadable: {exc})"]
+    sections = {name.lower(): parser[name] for name in parser.sections()}
+    out: list[str] = []
+    loc = sections.get("localization")
+    if loc:
+        items = [f"{k}={v.strip()}" for k, v in loc.items()]
+        if items:
+            out.append("Localization: " + ", ".join(items))
+    hud = sections.get("hud")
+    if hud:
+        by_lower = {k.lower(): (k, v.strip()) for k, v in hud.items()}
+        items = [f"{by_lower[k.lower()][0]}={by_lower[k.lower()][1]}" for k in HUD_KEYS if k.lower() in by_lower]
+        if items:
+            out.append("Hud: " + ", ".join(items))
+    return out or ["(no Localization/Hud entries)"]
+
+
+def _user_settings_lines(game: GameInfo | None) -> list[str]:
+    lines: list[str] = []
+    seen: set[Path] = set()
+    found = False
+    for mods_path in _mods_settings_paths(game):
+        folder = mods_path.parent
+        for name in USER_SETTINGS_FILES:
+            path = folder / name
+            if path in seen:
+                continue
+            seen.add(path)
+            try:
+                raw = path.read_bytes()
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                found = True
+                lines += ["", f"[user.settings] {path}", f"(unreadable: {exc})"]
+                continue
+            found = True
+            lines += ["", f"[user.settings] {path}"] + _summarize_user_settings(_decode_ini(raw))
+    if not found:
+        lines += ["", "[user.settings]", "(not found)"]
+    return lines
 
 
 def _describe_mod(path: Path) -> str:
@@ -188,6 +247,7 @@ def collect_details(game_path: str) -> str:
             lines.append("(not found)")
         except OSError as exc:
             lines.append(f"(unreadable: {exc})")
+    lines += _user_settings_lines(game)
     lines += ["", "[install.log]", _log_tail(app_data_dir() / "install.log", LOG_LINES)]
     return _redact("\n".join(lines))
 

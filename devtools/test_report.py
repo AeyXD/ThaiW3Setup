@@ -10,7 +10,7 @@ from core.report import MAGIC, build_report, collect_details, compose_report, fo
 
 text = build_report(GAME, "note line")
 assert text.startswith(MAGIC), text[:80]
-for part in ("app:", "game version:", "[install status]", "[conflicts]", "[mods]", "[mods.settings]", "note line"):
+for part in ("app:", "game version:", "[install status]", "[conflicts]", "[mods]", "[mods.settings]", "[user.settings]", "note line"):
     assert part in text, part
 assert str(Path.home()).lower() not in text.lower(), "home path leaked"
 assert "custom_sheets" not in text
@@ -62,6 +62,28 @@ assert not any(m.startswith("modOther:") and "no content folder" in m for m in m
 assert "(empty)" not in mods, mods
 empty = Path(tempfile.mkdtemp())
 assert report._mods_listing(empty) == ["(empty)"]
+
+# user.settings summary keeps Localization and subtitle/HUD keys and drops unrelated sections
+sample_ini = """\
+[Rendering]
+Resolution=1920x1080
+[Localization]
+RequestedTextLanguage=TR
+RequestedSpeechLanguage=EN
+Subtitles=false
+[Hud]
+HudVisibility=true
+OnelinersModule=false
+SubtitleScale=4
+DialogChoiceScale=0
+MinimapRotation=true
+"""
+summary = report._summarize_user_settings(sample_ini)
+assert summary == [
+    "Localization: RequestedTextLanguage=TR, RequestedSpeechLanguage=EN, Subtitles=false",
+    "Hud: HudVisibility=true, OnelinersModule=false, SubtitleScale=4, DialogChoiceScale=0",
+], summary
+assert report._summarize_user_settings("[Rendering]\nFoo=1\n") == ["(no Localization/Hud entries)"]
 
 os.environ["THAIW3_REPORT_URL"] = "http://127.0.0.1:8787/report"
 try:

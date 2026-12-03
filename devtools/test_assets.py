@@ -29,3 +29,8 @@ for slot in ("tr", "en"):
     print("storybook", slot, len(back), "tr", tr_n, "en", en_n,
           sum(1 for f in back if f.path.encode() in names), "paths in game")
 assert [f.path for f in storybook_files("tr")] == [f.path for f in storybook_files("en")]
+for f in storybook_files("tr"):
+    text = f.data.decode("utf-16")
+    assert "\x00" not in text, f.path
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    assert lines and lines[0].isdigit(), (f.path, lines[:2])
