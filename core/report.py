@@ -25,6 +25,7 @@ from .net import urlopen
 from .osutil import WINDOWS
 from .paths import app_data_dir
 from .report_guide import Attachment, QuickFixHint, format_size, get_category
+from .wine import bottle_of
 
 # Cloudflare Worker in worker/; THAIW3_REPORT_URL overrides it for testing
 REPORT_URL = "https://thaiw3setup-report.owltoool.workers.dev/report"
@@ -33,8 +34,11 @@ MAX_BYTES = 200 * 1024
 LOG_LINES = 80
 STRING_LANGS = ("tr", "en")
 USER_SETTINGS_FILES = ("dx12user.settings", "user.settings")
+AUDIO_KEYS = ("MasterVolume", "SoundVolume", "MusicVolume", "VoiceoversVolume", "DynamicRange", "EnhancedHeadphoneMode", "Subtitles")
 HUD_KEYS = ("HudVisibility", "HudSize", "OnelinersModule", "SubtitleScale", "DialogChoiceScale", "OnelinerScale", "NPCNames")
 GAMEPLAY_MOD_KEYS = ("ModioEnabled", "DisableModVerification", "DisableRestartPopups")
+STEAM_APP_ID = "292030"
+MODIO_GAME_ID = "8254"
 CONTACT_MAX = 200
 # right after "created:", inside the first lines the Worker reads into metadata
 CONTACT_LINE = 3
@@ -50,7 +54,12 @@ def _content_dirs(game: GameInfo) -> list[str]:
     for d in sorted(content.iterdir(), key=lambda d: (not d.is_dir(), int(re.sub(r"\D", "", d.name) or 0), d.name)):
         if d.is_dir():
             n = sum(1 for f in d.rglob("*") if f.is_file()) if d.name != "content0" else len(list(d.iterdir()))
-            out.append(f"{d.name}/: {n} {'entries' if d.name == 'content0' else 'files'}")
+            line = f"{d.name}/: {n} {'entries' if d.name == 'content0' else 'files'}"
+            if d.name == "content0":
+                sound = d / "soundspc.cache"
+                sound_info = f"{sound.stat().st_size} bytes" if sound.is_file() else "missing"
+                line += f" (soundspc.cache: {sound_info})"
+            out.append(line)
         else:
             out.append(f"{d.name}: {d.stat().st_size} bytes")
     return out
@@ -90,6 +99,12 @@ def _summarize_user_settings(text: str) -> list[str]:
         items = [f"{k}={v.strip()}" for k, v in loc.items()]
         if items:
             out.append("Localization: " + ", ".join(items))
+    audio = sections.get("audio")
+    if audio:
+        by_lower = {k.lower(): (k, v.strip()) for k, v in audio.items()}
+        items = [f"{by_lower[k.lower()][0]}={by_lower[k.lower()][1]}" for k in AUDIO_KEYS if k.lower() in by_lower]
+        if items:
+            out.append("Audio: " + ", ".join(items))
     hud = sections.get("hud")
     if hud:
         by_lower = {k.lower(): (k, v.strip()) for k, v in hud.items()}
@@ -107,7 +122,7 @@ def _summarize_user_settings(text: str) -> list[str]:
         items = [f"{by_lower[k.lower()][0]}={by_lower[k.lower()][1]}" for k in GAMEPLAY_MOD_KEYS if k.lower() in by_lower]
         if items:
             out.append("Gameplay (mods): " + ", ".join(items))
-    return out or ["(no Localization/Hud/Mods entries)"]
+    return out or ["(no Localization/Audio/Hud/Mods entries)"]
 
 
 def _user_settings_lines(game: GameInfo | None) -> list[str]:
@@ -136,9 +151,9 @@ def _user_settings_lines(game: GameInfo | None) -> list[str]:
     return lines
 
 
-def _describe_mod(path: Path) -> str:
+def _describe_mod(path: Path, check_content: bool = True) -> str:
     files = [f for f in path.rglob("*") if f.is_file()]
-    notable = sorted({f.name.lower() for f in files if f.suffix.lower() in (".w3strings", ".redswf")})
+    notable = sorted({f.name.lower() for f in files if f.suffix.lower() in (".w3strings", ".redswf", ".cache", ".w3speech")})
     scripts = sum(1 for f in files if f.suffix.lower() == ".ws")
     bundles = sum(1 for f in files if f.suffix.lower() == ".bundle")
     parts = [f"{len(files)} files"]
@@ -148,7 +163,7 @@ def _describe_mod(path: Path) -> str:
         parts.append(f"{bundles} bundles")
     if notable:
         parts.append(", ".join(notable[:12]))
-    if not (path / "content").is_dir():
+    if check_content and not (path / "content").is_dir():
         parts.append("no content folder")
     return "; ".join(parts)
 
@@ -157,6 +172,170 @@ def _mods_listing(mods_dir: Path) -> list[str]:
     entries = sorted(mods_dir.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
     return [f"{p.name}: {_describe_mod(p)}" if p.is_dir() else f"{p.name} (file, {p.stat().st_size} bytes)"
             for p in entries] or ["(empty)"]
+
+
+def _nested_mod_folders(root: Path) -> list[str]:
+    out: list[str] = []
+    for sub in ("mods", "dlc"):
+        parent = root / sub
+        try:
+            if parent.is_dir():
+                for child in sorted(parent.iterdir(), key=lambda p: p.name.lower()):
+                    if child.is_dir():
+                        out.append(f"{sub}/{child.name}")
+        except OSError:
+            continue
+    return out
+
+
+def _workshop_mods_listing(game: GameInfo, workshop_dir: Path | None = None) -> list[str]:
+    if workshop_dir is None:
+        if game.path.parent.name.lower() != "common":
+            return []
+        workshop_dir = game.path.parent.parent / "workshop" / "content" / STEAM_APP_ID
+    try:
+        if not workshop_dir.is_dir():
+            return []
+        entries = sorted(workshop_dir.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
+    except OSError:
+        return []
+    out: list[str] = []
+    for p in entries:
+        if p.is_dir():
+            subs = _nested_mod_folders(p)
+            desc = _describe_mod(p, check_content=False)
+            out.append(f"{p.name} ({', '.join(subs)}): {desc}" if subs else f"{p.name}: {desc}")
+        else:
+            try:
+                out.append(f"{p.name} (file, {p.stat().st_size} bytes)")
+            except OSError:
+                out.append(f"{p.name} (file)")
+    return out
+
+
+def _parse_modio_config(text: str) -> dict[int, tuple[bool, int | None]]:
+    """Parse modioModsConfig.json which uses duplicate top-level 'mod' keys."""
+    entries: list[tuple[str, object]] = []
+
+    def _collect(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        entries.extend(pairs)
+        return dict(pairs)
+
+    try:
+        json.loads(text, object_pairs_hook=_collect)
+    except (ValueError, TypeError):
+        return {}
+    out: dict[int, tuple[bool, int | None]] = {}
+    for k, v in entries:
+        if k != "mod" or not isinstance(v, dict) or "modID" not in v:
+            continue
+        try:
+            mod_id = int(v["modID"])
+            enabled = bool(v.get("isEnabled", True))
+            prio = int(v["priority"]) if v.get("priority") is not None else None
+        except (ValueError, TypeError):
+            continue
+        out[mod_id] = (enabled, prio)
+    return out
+
+
+def _modio_public_root(game: GameInfo | None) -> Path | None:
+    if game is not None:
+        bottle = bottle_of(game.path)
+        if bottle:
+            return bottle.drive_c / "users" / "Public" / "mod.io" / MODIO_GAME_ID
+    if WINDOWS:
+        return Path(os.environ.get("PUBLIC", r"C:\Users\Public")) / "mod.io" / MODIO_GAME_ID
+    return None
+
+
+def _modio_mods_listing(
+    game: GameInfo | None,
+    public_root: Path | None = None,
+    config_paths: Sequence[Path] | None = None,
+) -> list[str]:
+    cfg_paths = list(config_paths) if config_paths is not None else [
+        p.parent / "modioModsConfig.json" for p in _mods_settings_paths(game)
+    ]
+    cfg: dict[int, tuple[bool, int | None]] = {}
+    for path in cfg_paths:
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            continue
+        cfg = _parse_modio_config(_decode_ini(raw))
+        break
+
+    root = public_root if public_root is not None else _modio_public_root(game)
+    state_meta: dict[int, tuple[str, str]] = {}
+    disk_dirs: set[int] = set()
+    if root is not None:
+        state_file = root / "metadata" / "state.json"
+        try:
+            data = json.loads(state_file.read_text(encoding="utf-8", errors="replace"))
+            for m in data.get("Mods", []) if isinstance(data, dict) else []:
+                if not isinstance(m, dict) or "ID" not in m:
+                    continue
+                try:
+                    mod_id = int(m["ID"])
+                except (ValueError, TypeError):
+                    continue
+                profile = m.get("Profile")
+                name = str(profile.get("name") or "") if isinstance(profile, dict) else ""
+                path_on_disk = str(m.get("PathOnDisk") or "")
+                state_meta[mod_id] = (name, path_on_disk)
+        except (OSError, ValueError, TypeError):
+            pass
+
+        mods_root = root / "mods"
+        try:
+            if mods_root.is_dir():
+                for child in mods_root.iterdir():
+                    if child.is_dir() and child.name.isdigit():
+                        disk_dirs.add(int(child.name))
+        except OSError:
+            pass
+
+    all_ids = set(cfg) | set(state_meta) | disk_dirs
+    if not all_ids:
+        return []
+
+    def _sort_key(mid: int) -> tuple[bool, bool, int, int]:
+        if mid not in cfg:
+            return (True, True, 0, mid)
+        _, prio = cfg[mid]
+        return (False, prio is None, prio if prio is not None else 0, mid)
+
+    out: list[str] = []
+    for mod_id in sorted(all_ids, key=_sort_key):
+        name, path_on_disk = state_meta.get(mod_id, ("", ""))
+        label = f"{mod_id} ({name})" if name else str(mod_id)
+        if mod_id in cfg:
+            enabled, prio = cfg[mod_id]
+            status_text = "enabled" if enabled else "disabled"
+            if prio is not None:
+                status_text += f", prio={prio}"
+        else:
+            status_text = "unconfigured"
+
+        mod_dir: Path | None = None
+        if root is not None:
+            candidate = root / "mods" / str(mod_id)
+            if candidate.is_dir():
+                mod_dir = candidate
+        if mod_dir is None and path_on_disk:
+            candidate = Path(path_on_disk)
+            if candidate.is_dir():
+                mod_dir = candidate
+
+        if mod_dir is not None:
+            subs = _nested_mod_folders(mod_dir)
+            desc = _describe_mod(mod_dir, check_content=False)
+            detail = f"{', '.join(subs)}; {desc}" if subs else desc
+        else:
+            detail = "not on disk"
+        out.append(f"{label} [{status_text}]: {detail}")
+    return out
 
 
 def _conflicts(game: GameInfo) -> list[str]:
@@ -271,6 +450,8 @@ def collect_details(
             lines.append("(no mods folder)")
         dlc = game.path / "dlc"
         lines += ["", "[dlc]", ", ".join(sorted(d.name for d in dlc.iterdir() if d.is_dir())) if dlc.is_dir() else "(none)"]
+        lines += ["", "[workshop mods]"] + (_workshop_mods_listing(game) or ["(none)"])
+        lines += ["", "[mod.io mods]"] + (_modio_mods_listing(game) or ["(none)"])
     opts_dict = _options_dict(current_options)
     if opts_dict is not None:
         lines += ["", "[current app options]", _options_summary(opts_dict)]

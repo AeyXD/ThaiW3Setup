@@ -10,7 +10,7 @@ from core.report import MAGIC, build_report, collect_details, compose_report, fo
 
 text = build_report(GAME, "note line")
 assert text.startswith(MAGIC), text[:80]
-for part in ("app:", "game version:", "[install status]", "[conflicts]", "[mods]", "[mods.settings]", "[user.settings]", "note line"):
+for part in ("app:", "game version:", "[install status]", "[conflicts]", "[mods]", "[workshop mods]", "[mod.io mods]", "[mods.settings]", "[user.settings]", "note line"):
     assert part in text, part
 assert str(Path.home()).lower() not in text.lower(), "home path leaked"
 assert "custom_sheets" not in text
@@ -63,7 +63,7 @@ assert "(empty)" not in mods, mods
 empty = Path(tempfile.mkdtemp())
 assert report._mods_listing(empty) == ["(empty)"]
 
-# user.settings summary keeps Localization, subtitle/HUD, and Mods keys and drops unrelated sections
+# user.settings summary keeps Localization, Audio, subtitle/HUD, and Mods keys and drops unrelated sections
 sample_ini = """\
 [Rendering]
 Resolution=1920x1080
@@ -71,6 +71,12 @@ Resolution=1920x1080
 RequestedTextLanguage=TR
 RequestedSpeechLanguage=EN
 Subtitles=false
+[Audio]
+MasterVolume=100
+SoundVolume=0
+DynamicRange=2
+EnhancedHeadphoneMode=true
+UnrelatedAudioKey=1
 [Hud]
 HudVisibility=true
 OnelinersModule=false
@@ -89,11 +95,84 @@ DisableModVerification=false
 summary = report._summarize_user_settings(sample_ini)
 assert summary == [
     "Localization: RequestedTextLanguage=TR, RequestedSpeechLanguage=EN, Subtitles=false",
+    "Audio: MasterVolume=100, SoundVolume=0, DynamicRange=2, EnhancedHeadphoneMode=true",
     "Hud: HudVisibility=true, OnelinersModule=false, SubtitleScale=4, DialogChoiceScale=0",
     "ContentManager/Mods: Enabled=true, EnabledLocal=false, EnabledWorkshop=true",
     "Gameplay (mods): ModioEnabled=true, DisableModVerification=false",
 ], summary
-assert report._summarize_user_settings("[Rendering]\nFoo=1\n") == ["(no Localization/Hud/Mods entries)"]
+assert report._summarize_user_settings("[Rendering]\nFoo=1\n") == ["(no Localization/Audio/Hud/Mods entries)"]
+
+# _describe_mod surfaces .cache and .w3speech, and check_content=False omits "no content folder"
+mod_audio = Path(tempfile.mkdtemp())
+(mod_audio / "content").mkdir()
+(mod_audio / "content" / "soundspc.cache").write_bytes(b"snd")
+(mod_audio / "content" / "enpc.w3speech").write_bytes(b"spch")
+desc_audio = report._describe_mod(mod_audio)
+assert "soundspc.cache" in desc_audio and "enpc.w3speech" in desc_audio, desc_audio
+assert "no content folder" not in desc_audio
+desc_nested = report._describe_mod(mod_audio.parent / mod_audio.name, check_content=False)
+assert "no content folder" not in desc_nested
+
+# _content_dirs reports soundspc.cache size or missing
+content_game = Path(tempfile.mkdtemp())
+(content_game / "content" / "content0").mkdir(parents=True)
+(content_game / "bin" / "x64_dx12").mkdir(parents=True)
+(content_game / "bin" / "x64_dx12" / "witcher3.exe").write_bytes(b"")
+c_missing = report._content_dirs(identify(content_game))
+assert any("content0/: 0 entries (soundspc.cache: missing)" == l for l in c_missing), c_missing
+(content_game / "content" / "content0" / "soundspc.cache").write_bytes(b"1234567")
+c_present = report._content_dirs(identify(content_game))
+assert any("content0/: 1 entries (soundspc.cache: 7 bytes)" == l for l in c_present), c_present
+
+# _parse_modio_config preserves duplicate "mod" keys
+sample_modio_cfg = """\
+{
+    "mod": {
+        "modID": 5064211,
+        "isEnabled": false,
+        "priority": 0
+    },
+    "mod": {
+        "modID": 5082541,
+        "isEnabled": true,
+        "priority": 1
+    }
+}
+"""
+parsed_modio = report._parse_modio_config(sample_modio_cfg)
+assert parsed_modio == {5064211: (False, 0), 5082541: (True, 1)}, parsed_modio
+
+# _modio_mods_listing combines modioModsConfig.json, state.json, and mods/<id>
+modio_tmp = Path(tempfile.mkdtemp())
+cfg_file = modio_tmp / "modioModsConfig.json"
+cfg_file.write_text(sample_modio_cfg, encoding="utf-8")
+pub_root = modio_tmp / "public_modio"
+(pub_root / "metadata").mkdir(parents=True)
+(pub_root / "metadata" / "state.json").write_text(
+    '{"Mods": [{"ID": 5064211, "Profile": {"name": "Smart Camera"}, "PathOnDisk": ""}, '
+    '{"ID": 5082541, "Profile": {"name": "Audio Overhaul"}, "PathOnDisk": ""}]}',
+    encoding="utf-8",
+)
+(pub_root / "mods" / "5064211" / "mods" / "modSmartCamera" / "content").mkdir(parents=True)
+(pub_root / "mods" / "5064211" / "mods" / "modSmartCamera" / "content" / "blob0.bundle").write_bytes(b"x")
+(pub_root / "mods" / "5082541" / "mods" / "modAudioFix" / "content").mkdir(parents=True)
+(pub_root / "mods" / "5082541" / "mods" / "modAudioFix" / "content" / "soundspc.cache").write_bytes(b"sfx")
+modio_lines = report._modio_mods_listing(None, public_root=pub_root, config_paths=[cfg_file])
+assert len(modio_lines) == 2, modio_lines
+assert "5064211 (Smart Camera) [disabled, prio=0]: mods/modSmartCamera;" in modio_lines[0], modio_lines
+assert "5082541 (Audio Overhaul) [enabled, prio=1]: mods/modAudioFix;" in modio_lines[1] and "soundspc.cache" in modio_lines[1], modio_lines
+
+# _workshop_mods_listing discovers steamapps/workshop/content/292030
+steam_tmp = Path(tempfile.mkdtemp())
+ws_game = steam_tmp / "steamapps" / "common" / "The Witcher 3"
+(ws_game / "content" / "content0").mkdir(parents=True)
+(ws_game / "bin" / "x64_dx12").mkdir(parents=True)
+(ws_game / "bin" / "x64_dx12" / "witcher3.exe").write_bytes(b"")
+ws_mod = steam_tmp / "steamapps" / "workshop" / "content" / "292030" / "123456789" / "mods" / "modAudio" / "content"
+ws_mod.mkdir(parents=True)
+(ws_mod / "soundspc.cache").write_bytes(b"sfx")
+ws_lines = report._workshop_mods_listing(identify(ws_game))
+assert len(ws_lines) == 1 and "123456789 (mods/modAudio):" in ws_lines[0] and "soundspc.cache" in ws_lines[0], ws_lines
 
 # --- guided validation & anti-vague guard ---
 from core.report_guide import (
