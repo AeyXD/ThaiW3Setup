@@ -67,7 +67,7 @@
 
 | | ใช้ | หมายเหตุ |
 |---|---|---|
-| launcher | [Heroic Games Launcher](https://heroicgameslauncher.com/) 2.22.3 | `brew install --cask heroic` ได้ · ลงเกมจาก GOG / Epic ในตัว หรือ **Add Game** ชี้ไปเกมที่มีอยู่แล้ว |
+| launcher | [Heroic Games Launcher](https://heroicgameslauncher.com/) 2.22.4 | `brew install --cask heroic` ได้ · ลงเกมจาก GOG / Epic ในตัว หรือ **Add Game** ชี้ไปเกมที่มีอยู่แล้ว |
 | Wine | Game Porting Toolkit 3.0-3 (D3DMetal 3.0) | Heroic โหลดและตั้งเป็นค่าเริ่มต้นให้เอง ไม่ต้องใช้ Apple ID |
 
 prefix ของ Heroic ชี้ `Documents` ไปที่ `~/Documents` ของ Mac ไฟล์ตั้งค่าและเซฟของเกมจึงอยู่ที่ `~/Documents/The Witcher 3`
@@ -80,11 +80,11 @@ prefix ของ Heroic ชี้ `Documents` ไปที่ `~/Documents` ข�
 
 | | ใช้ | หมายเหตุ |
 |---|---|---|
-| Wine | [Whisky (fork ของ frankea)](https://github.com/frankea/Whisky/releases) 3.7.0 | `brew install --cask whisky` ได้ตัวเก่าที่เลิกพัฒนาแล้ว ใช้ไม่ได้ |
-| engine | [Wine Libraries v4.5.105-beta.1](https://github.com/frankea/Whisky/releases/tag/v4.5.105-beta.1) | Whisky โหลดให้แค่ engine 3.1.1 ซึ่งรัน D3DMetal ไม่ได้ ต้องลงตัวนี้เองตามวิธีในหน้า release |
+| Wine | [Whisky (fork ของ frankea)](https://github.com/frankea/Whisky/releases) 3.10.5 | `brew install --cask whisky` ได้ตัวเก่าที่เลิกพัฒนาแล้ว ใช้ไม่ได้ |
+| engine | [Wine Libraries v4.8.11](https://github.com/frankea/Whisky/releases/tag/v4.8.11) | Whisky 3.10 ขึ้นไปเสนอให้โหลดเองตอนเปิดแอป · **เกม 5.02 ต้องใช้ 4.8.11 ขึ้นไป** ตั้งแต่ 4.8.7 ลงไปเกมปิดตัวเองตอนเริ่ม ([frankea/Whisky#426](https://github.com/frankea/Whisky/issues/426)) |
 | D3DMetal | [Game Porting Toolkit](https://developer.apple.com/games/game-porting-toolkit/) 4.0 beta 2 | โหลดเองด้วย Apple ID แล้วนำเข้าที่ Whisky › Settings (ก่อนหรือหลังลง engine ก็ได้) |
 
-ทดสอบเมื่อ 9–10 ต.ค. 2026 · Apple M5, macOS 27.0.1 · เกม Steam v5.01 · ThaiW3Setup 0.6.0 (`.app` โหลดผ่านเบราว์เซอร์)
+ทดสอบครั้งแรก 9–10 ต.ค. 2026 (เกม Steam v5.01 · ThaiW3Setup 0.6.0) · ทดสอบล่าสุดกับเกม **5.02** (27 พ.ย. – 8 ธ.ค. 2026) · Apple M5, macOS 27.2.1 · ThaiW3Setup 0.6.4
 (รายละเอียดและภาพใน [#6](https://github.com/FordenHillson/ThaiW3Setup/issues/6))
 หลายตัวยังเป็น beta ขั้นตอนอาจเปลี่ยน ให้ดูหน้าต้นทางเป็นหลัก
 
