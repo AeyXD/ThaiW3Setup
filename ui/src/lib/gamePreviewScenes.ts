@@ -81,6 +81,15 @@ export const PREVIEW_SCENE_LIST: readonly PreviewSceneMeta[] = [
     supportsSpeaker: false,
     supportsNames: false,
   },
+  {
+    id: "inline_names",
+    label: "ชื่อในประโยค",
+    shortLabel: "ชื่อในประโยค",
+    description: "ตัวอย่างการแทนชื่อตัวละครและชื่อเมืองในประโยคบทสนทนา",
+    defaultFocus: { x: 960, y: 860 },
+    supportsSpeaker: true,
+    supportsNames: true,
+  },
 ];
 
 export const CATEGORY_COLORS = {
@@ -394,9 +403,12 @@ export function buildSceneRegions(
 
     const questMode = resolveNameMode(options, "ชื่อเควส", nameOverride);
     const questTitle = formatProperName("Lilac and Gooseberries", "ไลแลคและกูสเบอร์รี", questMode);
+    const charMode = resolveNameMode(options, "ชื่อตัวละคร", nameOverride);
+    const inlineChar = options.inline_names && charMode !== "english";
+    const yenInline = inlineChar ? "เยนเนเฟอร์" : "Yennefer";
     const objectiveText = isDouble
-      ? "ถามนักเดินทางเกี่ยวกับ Yennefer [Ask travelers about Yennefer.]"
-      : "ถามนักเดินทางเกี่ยวกับ Yennefer";
+      ? `ถามนักเดินทางเกี่ยวกับ ${yenInline} [Ask travelers about Yennefer.]`
+      : `ถามนักเดินทางเกี่ยวกับ ${yenInline}`;
 
     regions.push({
       id: "gameplay-quest",
@@ -704,7 +716,7 @@ export function buildSceneRegions(
         ],
       },
     ];
-  } else {
+  } else if (sceneId === "menu") {
     regions = [
       {
         id: "menu-heading",
@@ -802,6 +814,80 @@ export function buildSceneRegions(
         ],
       },
     ];
+  } else if (sceneId === "inline_names") {
+    const size1 = styled ? Math.max(14, options.size1 - 1) : 27;
+    const size2 = styled ? Math.max(12, options.size2 - 1) : 27;
+    const dlgDx = styled ? (options.dialog_x / 100) * REF_W : 0;
+    const dlgDy = styled ? (options.dialog_y / 100) * REF_H : 0;
+    const widthPct = styled ? clampSubWidth(options.sub_width) / 100 : 1;
+
+    const charMode = resolveNameMode(options, "ชื่อตัวละคร", nameOverride);
+    const placeMode = resolveNameMode(options, "ชื่อเมือง", nameOverride);
+    const npcSpeaker = formatProperName("Gaunter O'Dimm", "กอนเตอร์ โอดิม", charMode);
+    const inlineChar = options.inline_names && charMode !== "english";
+    const inlinePlace = options.inline_names && placeMode !== "english";
+    const yenInline = inlineChar ? "เยนเนเฟอร์" : "Yennefer";
+    const vengerInline = inlinePlace ? "เวนเกอร์เบิร์ก" : "Vengerberg";
+    const dlgLineTh = `${yenInline} แห่ง ${vengerInline} น่ะรึ?`;
+    const dlgLineEn = "Yennefer of Vengerberg?";
+
+    const subW = Math.round(SUB_HALF_W * 2 * widthPct);
+    const subH = isDouble ? Math.round(size1 * 1.3 + size2 * 1.3 + 22) : Math.round(size1 * 1.45 + 16);
+    const subX = Math.round(REF_W / 2 + dlgDx - subW / 2);
+    const subY = Math.round(868 + dlgDy - subH / 2);
+
+    const showSpeaker = styled ? options.show_speaker_dialog : false;
+    const npcColor = styled && options.speaker_colors ? options.speaker_color_other : color1;
+
+    const subLines: PreviewTextSpan[][] = [];
+    if (isDouble) {
+      const line1Spans: PreviewTextSpan[] = [];
+      if (showSpeaker) {
+        line1Spans.push({
+          text: `${npcSpeaker}: `,
+          color: thaiFirst ? npcColor : color1,
+          fontSize: size1,
+        });
+      }
+      line1Spans.push({
+        text: thaiFirst ? dlgLineTh : dlgLineEn,
+        color: color1,
+        fontSize: size1,
+      });
+      subLines.push(line1Spans);
+      subLines.push([
+        {
+          text: `[${thaiFirst ? dlgLineEn : dlgLineTh}]`,
+          color: color2,
+          fontSize: size2,
+        },
+      ]);
+    } else {
+      const lineSpans: PreviewTextSpan[] = [];
+      if (showSpeaker) {
+        lineSpans.push({ text: `${npcSpeaker}: `, color: npcColor, fontSize: size1 });
+      }
+      lineSpans.push({ text: dlgLineTh, color: color1, fontSize: size1 });
+      subLines.push(lineSpans);
+    }
+
+    regions.push({
+      id: "inline-names-sub",
+      label: "ซับชื่อตัวละคร/ชื่อเมืองในประโยค",
+      fontSlot: "dialog",
+      x: subX,
+      y: subY,
+      w: subW,
+      h: subH,
+      fontSize: size1,
+      weight: "regular",
+      color: color1,
+      align: "center",
+      leading: 16,
+      stroke: true,
+      multiline: true,
+      lines: subLines,
+    });
   }
 
   return regions.map((box) => applyCalibrationOverride(box, cal[box.id]));

@@ -4488,6 +4488,7 @@ dependencies = [
 name = "thaiw3-core"
 version = "0.7.0"
 dependencies = [
+ "aho-corasick",
  "chrono",
  "crc32fast",
  "flate2",

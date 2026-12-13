@@ -88,6 +88,7 @@ let mockOptions: InstallOptions = {
   font_book: "",
   mode: "double",
   thai_first: true,
+  inline_names: true,
   color1: "#FFFFFF",
   color2: "#B8C0CC",
   size1: 28,
@@ -447,6 +448,7 @@ export const mockIpc = {
         inventory: { id: "inventory", cleanDataUrl: null, refDataUrl: null },
         book: { id: "book", cleanDataUrl: null, refDataUrl: null },
         menu: { id: "menu", cleanDataUrl: null, refDataUrl: null },
+        inline_names: { id: "inline_names", cleanDataUrl: null, refDataUrl: null },
       },
     };
   },

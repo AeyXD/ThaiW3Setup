@@ -425,6 +425,7 @@ export function App() {
               onCheckCoverage={() => void handleCheckCoverage()}
               onNavigateTab={setActiveTab}
               onOpenLogoWip={() => setLogoWipOpen(true)}
+              onRequestResetAll={handleRequestResetAll}
             />
           )}
           {activeTab === "subtitle" && (
@@ -483,9 +484,7 @@ export function App() {
           {activeTab === "profiles" && (
             <ProfilesScreen
               options={opts}
-              onUpdateOptions={handleUpdateOptions}
               onApplyProfile={handleApplyProfile}
-              onRequestResetAll={handleRequestResetAll}
               onNotify={pushToast}
               onRequestConfirm={setConfirmState}
             />

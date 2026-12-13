@@ -11,6 +11,7 @@ import {
   Move,
   Puzzle,
   RefreshCw,
+  RotateCcw,
   Trash2,
   Type,
 } from "lucide-react";
@@ -60,6 +61,7 @@ interface Props {
   onCheckCoverage: () => void;
   onNavigateTab: (tab: NavTab) => void;
   onOpenLogoWip: () => void;
+  onRequestResetAll: () => void;
 }
 
 export function InstallScreen({
@@ -84,6 +86,7 @@ export function InstallScreen({
   onCheckCoverage,
   onNavigateTab,
   onOpenLogoWip,
+  onRequestResetAll,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const bgImgRef = useRef<HTMLImageElement | null>(null);
@@ -553,6 +556,60 @@ export function InstallScreen({
           </button>
         </div>
       </section>
+
+      <Panel
+        title="ช่องภาษาในเกมและการรีเซ็ต"
+        subtitle="โปรแกรมจะเลือกช่องภาษาที่เหมาะกับร้านค้าเกมให้อัตโนมัติ เปลี่ยนเฉพาะกรณีที่ตัวเกมแสดงภาษาไม่ตรง"
+        actions={
+          <Badge tone="neutral">
+            ช่องภาษาปัจจุบัน: {options.slot === "en" ? "English (Xbox)" : "Turkish (ไทย)"}
+          </Badge>
+        }
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {(
+              [
+                ["tr", 'แทน Turkish (เมนูแสดง "ไทย") — แนะนำ', "ตั้งค่า > ภาษา > ไทย ภายในเกม (Steam / GOG / Epic)"],
+                ["en", "แทนภาษาอังกฤษ (สำหรับเกมจาก Xbox)", "ตั้งค่าภาษาข้อความในเกมเป็น English"],
+              ] as const
+            ).map(([value, label, desc]) => {
+              const active = options.slot === value;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onUpdateOptions({ slot: value })}
+                  className={`rounded-[var(--radius-control)] border p-3 text-left transition-colors duration-[var(--motion-fast)] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                    active
+                      ? "border-[var(--accent-primary)] bg-[var(--accent-tint)] [box-shadow:var(--highlight-top)]"
+                      : "border-[var(--border-subtle)] bg-[var(--surface-elevated)] hover:border-[var(--border-strong)]"
+                  }`}
+                >
+                  <div className="text-sm font-medium text-[var(--ink-primary)]">{label}</div>
+                  <div className="mt-1 text-xs text-[var(--ink-secondary)]">{desc}</div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-4">
+            <div>
+              <div className="text-sm font-medium text-[var(--ink-primary)]">
+                คืนค่าการตั้งค่าทั้งหมดเป็นค่าเริ่มต้น
+              </div>
+              <div className="mt-0.5 text-xs text-[var(--ink-secondary)]">
+                รีเซ็ตฟอนต์ สี ตำแหน่ง HUD ชีตเสริม และแพตช์ใช้ร่วมทั้งหมดกลับเป็นค่าเริ่มต้นของโปรแกรม
+              </div>
+            </div>
+            <Button size="sm" variant="danger" disabled={busy} onClick={onRequestResetAll}>
+              <RotateCcw className="h-4 w-4" strokeWidth={1.5} />
+              คืนค่าเริ่มต้นทั้งหมด
+            </Button>
+          </div>
+        </div>
+      </Panel>
     </div>
   );
 }

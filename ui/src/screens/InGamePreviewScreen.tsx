@@ -832,7 +832,7 @@ export function InGamePreviewScreen({
 
                 {sceneMeta.supportsSpeaker && styleEnabled && (
                   <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
-                    {sceneId === "dialog" ? (
+                    {sceneId === "dialog" || sceneId === "inline_names" ? (
                       <Switch
                         checked={options.show_speaker_dialog}
                         disabled={busy}
@@ -873,7 +873,13 @@ export function InGamePreviewScreen({
                 )}
 
                 {sceneMeta.supportsNames && (
-                  <div className="border-t border-[var(--border-subtle)] pt-3">
+                  <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-3">
+                    <Switch
+                      checked={options.inline_names}
+                      disabled={busy}
+                      onChange={(v) => onUpdateOptions({ inline_names: v })}
+                      label="แปลชื่อในประโยคด้วย"
+                    />
                     <Select
                       label="ตัวอย่างรูปแบบชื่อเฉพาะ"
                       value={nameModeOverride}

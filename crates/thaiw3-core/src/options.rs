@@ -218,6 +218,10 @@ impl FontMix {
     }
 }
 
+fn default_inline_names() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InstallOptions {
@@ -229,6 +233,8 @@ pub struct InstallOptions {
     pub font_book: String,
     pub mode: String,
     pub thai_first: bool,
+    #[serde(default = "default_inline_names")]
+    pub inline_names: bool,
     pub color1: String,
     pub color2: String,
     pub size1: i32,
@@ -274,6 +280,7 @@ impl Default for InstallOptions {
             font_book: String::new(),
             mode: MODE_THAI.into(),
             thai_first: true,
+            inline_names: true,
             color1: "#FFFFFF".into(),
             color2: "#808080".into(),
             size1: 28,
@@ -612,6 +619,25 @@ mod tests {
 
             let loaded = load_options();
             assert_eq!(loaded, opts);
+        });
+    }
+
+    #[test]
+    fn legacy_settings_default_inline_names_true_and_false_roundtrips() {
+        with_temp_data("inline_names", || {
+            let legacy_json = serde_json::json!({
+                "font": "CSPraKas",
+                "mode": "thai"
+            });
+            fs::write(settings_path(), legacy_json.to_string()).unwrap();
+            let loaded = load_options();
+            assert!(loaded.inline_names);
+
+            let mut opts = loaded;
+            opts.inline_names = false;
+            save_options(&opts).unwrap();
+            let reloaded = load_options();
+            assert!(!reloaded.inline_names);
         });
     }
 

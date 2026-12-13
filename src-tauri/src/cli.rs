@@ -89,6 +89,10 @@ struct StyleArgs {
     thai_logo: bool,
     #[arg(long, overrides_with = "thai_logo", help = "Disable Thai game logo")]
     no_thai_logo: bool,
+    #[arg(long, help = "Translate enabled character/place/monster names inside sentences")]
+    inline_names: bool,
+    #[arg(long, overrides_with = "inline_names", help = "Keep English proper names inside sentences")]
+    no_inline_names: bool,
     #[arg(long)]
     no_subtitle_style: bool,
     #[arg(long, value_enum)]
@@ -310,6 +314,12 @@ fn apply_style_args(opts: &mut InstallOptions, style: &StyleArgs) -> Result<(), 
     }
     if style.no_thai_logo {
         opts.thai_logo = false;
+    }
+    if style.inline_names {
+        opts.inline_names = true;
+    }
+    if style.no_inline_names {
+        opts.inline_names = false;
     }
     if style.no_subtitle_style {
         opts.subtitle_style = false;

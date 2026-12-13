@@ -13,6 +13,8 @@ import { addCustomSheet, listCustomSheetsStats, openExternalUrl } from "../lib/i
 import { isCommunityNameTab } from "../lib/optionsDiff";
 import type { CustomSheetConfig, InstallOptions, SheetStats } from "../lib/types";
 
+const INLINE_NAME_TABS = new Set(["ชื่อตัวละคร", "ชื่อเมือง", "ชื่อมอนสเตอร์"]);
+
 interface Props {
   options: InstallOptions;
   onUpdateOptions: (patch: Partial<InstallOptions>) => void;
@@ -101,7 +103,7 @@ export function CustomSheetsScreen({
     const reordered = [...otherSheets];
     const [removed] = reordered.splice(idx, 1);
     reordered.splice(nextIdx, 0, removed);
-    onUpdateOptions({ custom_sheets: [...nameSheets, ...reordered] });
+    onUpdateOptions({ custom_sheets: [...reordered, ...nameSheets] });
     setRecentlyMovedKey(tk);
     window.setTimeout(() => setRecentlyMovedKey((cur) => (cur === tk ? null : cur)), 550);
   };
@@ -148,7 +150,7 @@ export function CustomSheetsScreen({
       if (exists) {
         setError("มีชีตนี้อยู่ในรายการแล้ว");
       } else {
-        onUpdateOptions({ custom_sheets: [...sheets, created] });
+        onUpdateOptions({ custom_sheets: [...otherSheets, created, ...nameSheets] });
         setUrlInput("");
         setNameInput("");
         setTabInput("");
@@ -207,10 +209,30 @@ export function CustomSheetsScreen({
             </div>
           }
         >
+          <div className="mb-3 flex items-start justify-between gap-3 rounded-[var(--radius-control)] border border-[var(--border-subtle)] bg-[var(--surface-sunken)] px-3.5 py-2.5">
+            <label className="flex items-start gap-2.5 cursor-pointer min-w-0">
+              <input
+                type="checkbox"
+                checked={options.inline_names}
+                onChange={(e) => onUpdateOptions({ inline_names: e.target.checked })}
+                className="mt-0.5 h-4 w-4 accent-[var(--accent-primary)]"
+              />
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-[var(--ink-primary)]">
+                  แปลชื่อในประโยคด้วย
+                </div>
+                <div className="text-xs text-[var(--ink-muted)]">
+                  แทนชื่อตัวละคร, ชื่อเมือง และชื่อมอนสเตอร์ที่ติ๊กเปิดไว้ เป็นภาษาไทยล้วนในบทสนทนาและข้อความในเกม (แม้เลือกโหมด 2 ภาษา)
+                </div>
+              </div>
+            </label>
+          </div>
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             {nameSheets.map((s) => {
               const st = stats[keyOf(s)];
               const mode = s.name_mode === "thai" ? "thai" : "double";
+              const showInlineBadge =
+                options.inline_names && s.enabled && INLINE_NAME_TABS.has(s.tab);
               return (
                 <div
                   key={keyOf(s)}
@@ -224,8 +246,15 @@ export function CustomSheetsScreen({
                       className="h-4 w-4 accent-[var(--accent-primary)]"
                     />
                     <div className="min-w-0">
-                      <div className="truncate text-sm font-medium text-[var(--ink-primary)]">
-                        {s.tab || s.name}
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="truncate text-sm font-medium text-[var(--ink-primary)]">
+                          {s.tab || s.name}
+                        </span>
+                        {showInlineBadge && (
+                          <span className="shrink-0">
+                            <Badge tone="ok">ในประโยค</Badge>
+                          </span>
+                        )}
                       </div>
                       <div className="font-mono text-xs text-[var(--ink-muted)] tabular-nums">
                         {st?.count != null ? `${st.count.toLocaleString()} คำ` : "-"}

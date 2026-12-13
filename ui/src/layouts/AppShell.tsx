@@ -38,7 +38,7 @@ const CUSTOMIZE_ITEMS: NavItem[] = [
 
 const TOOL_ITEMS: NavItem[] = [
   { id: "search", label: "ค้นหาคำแปล", icon: Search },
-  { id: "profiles", label: "โปรไฟล์และขั้นสูง", icon: SlidersHorizontal },
+  { id: "profiles", label: "โปรไฟล์การตั้งค่า", icon: SlidersHorizontal },
 ];
 
 const PAGE_TITLES: Record<NavTab, string> = {
@@ -49,7 +49,7 @@ const PAGE_TITLES: Record<NavTab, string> = {
   custom: "คำแปลและชื่อเฉพาะ",
   compat: "แพตช์ใช้ร่วม",
   search: "ค้นหาคำแปล",
-  profiles: "โปรไฟล์และตั้งค่าขั้นสูง",
+  profiles: "โปรไฟล์การตั้งค่า",
 };
 
 interface Props {

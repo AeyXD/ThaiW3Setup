@@ -1,5 +1,6 @@
 //! Merge the Thai translation into the game's strings and produce `.w3strings` files.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -10,6 +11,7 @@ use thiserror::Error;
 
 use crate::custom::Overrides;
 use crate::game_detect::GameInfo;
+use crate::inline_names::InlineNameReplacer;
 use crate::options::{InstallOptions, MODE_DOUBLE, SLOT_TR};
 use crate::progress::ProgressCallback;
 use crate::sheet::normalize;
@@ -355,12 +357,22 @@ pub fn coverage(
     Ok((translated, total))
 }
 
-fn build_wrapper(overrides: &Overrides) -> Result<ThaiWrapper, TextBuilderError> {
+fn build_wrapper(
+    overrides: &Overrides,
+    replacer: Option<&InlineNameReplacer>,
+) -> Result<ThaiWrapper, TextBuilderError> {
     let mut wrapper = ThaiWrapper::new(load_words()?);
     let re = thai_run_re();
     let mut extra = Vec::new();
     for &sid in &overrides.plain {
         if let Some(text) = overrides.strings.get(&sid) {
+            for m in re.find_iter(text) {
+                extra.push(m.as_str().to_string());
+            }
+        }
+    }
+    if let Some(r) = replacer {
+        for text in r.thai_words() {
             for m in re.find_iter(text) {
                 extra.push(m.as_str().to_string());
             }
@@ -422,7 +434,11 @@ pub fn build_texts(
     }
 
     let double = opts.mode == MODE_DOUBLE;
-    let wrapper = build_wrapper(overrides)?;
+    let replacer = opts
+        .inline_names
+        .then(|| InlineNameReplacer::from_tab_names(&overrides.inline_tab_names))
+        .filter(|r| !r.is_empty());
+    let wrapper = build_wrapper(overrides, replacer.as_ref())?;
 
     // Resolve and wrap all strings in parallel across CPU cores.
     let processed: Vec<(u32, String, bool)> = ids
@@ -441,13 +457,22 @@ pub fn build_texts(
                 && overrides.counted(sid, th.is_some());
             let final_text = if let Some(th_raw) = th {
                 let repaired = repair_tags(th_raw, en_text);
+                let replaced: Cow<'_, str> = match replacer.as_ref() {
+                    Some(r)
+                        if !overrides.keep_english.contains(&sid)
+                            && !overrides.plain.contains(&sid) =>
+                    {
+                        r.replace(&repaired)
+                    }
+                    _ => Cow::Borrowed(repaired.as_str()),
+                };
                 let combined = if double
                     && !keyed.contains(&sid)
                     && !overrides.plain.contains(&sid)
                 {
-                    combine(&repaired, en_text, opts.thai_first)
+                    combine(&replaced, en_text, opts.thai_first)
                 } else {
-                    repaired
+                    replaced.into_owned()
                 };
                 guard_trailing_mark(&wrapper.wrap(&combined))
             } else {
@@ -548,5 +573,31 @@ mod tests {
         assert!(is_unused_dev_id(1_205_121));
         assert!(!is_unused_dev_id(1_451_430));
         assert!(!is_unused_dev_id(1_000_008));
+    }
+
+    #[test]
+    fn inline_replacement_preserves_double_english_plain_and_keep_english() {
+        let mut ov = Overrides::default();
+        let mut chars = HashMap::new();
+        chars.insert("Geralt".into(), "เกรอลท์".into());
+        ov.inline_tab_names
+            .insert(crate::options::TAB_CHARACTERS.into(), chars);
+        ov.plain.insert(20);
+        ov.strings.insert(20, "Geralt (เกรอลท์)".into());
+        ov.keep_english.insert(30);
+
+        let replacer = InlineNameReplacer::from_tab_names(&ov.inline_tab_names);
+        let wrapper = build_wrapper(&ov, Some(&replacer)).unwrap();
+
+        // Dialogue line in double mode: Thai side replaced, [English] side intact
+        let replaced = replacer.replace("Geralt มาแล้ว");
+        assert_eq!(
+            combine(&replaced, "Geralt is here", true),
+            "เกรอลท์ มาแล้ว  [Geralt is here]"
+        );
+        // Plain name entry and keep_english are skipped
+        assert!(ov.plain.contains(&20));
+        assert!(ov.keep_english.contains(&30));
+        assert_eq!(wrapper.wrap("เกรอลท์"), "เกรอลท์");
     }
 }

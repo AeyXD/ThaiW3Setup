@@ -52,6 +52,7 @@ export interface InstallOptions {
   font_book: string;
   mode: "thai" | "double";
   thai_first: boolean;
+  inline_names: boolean;
   color1: string;
   color2: string;
   size1: number;
@@ -183,7 +184,8 @@ export type PreviewSceneId =
   | "bestiary"
   | "inventory"
   | "book"
-  | "menu";
+  | "menu"
+  | "inline_names";
 
 export interface PreviewSceneAsset {
   id: PreviewSceneId;

@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use thiserror::Error;
 
+use crate::inline_names::INLINE_NAME_TABS;
 use crate::options::{
     default_sheets, is_name_tab, sheet_key, CustomSheetConfig, COMMUNITY_ID, NAME_DOUBLE,
     NAME_TABS, NAME_THAI, UNTRANSLATED_TAB,
@@ -78,6 +79,7 @@ pub struct Overrides {
     pub excluded: HashSet<u32>,
     pub origins: HashMap<u32, CellOrigin>,
     pub legacy_patch: HashSet<u32>,
+    pub inline_tab_names: HashMap<String, HashMap<String, String>>,
 }
 
 impl Overrides {
@@ -657,7 +659,8 @@ fn merged_overrides_internal(
 ) -> Overrides {
     let enabled: Vec<&CustomSheetConfig> = sheets
         .iter()
-        .filter(|s| s.enabled || is_name_tab(s))
+        .filter(|s| s.enabled && !is_name_tab(s))
+        .chain(sheets.iter().filter(|s| is_name_tab(s)))
         .collect();
     let mut out = Overrides::default();
     let mut pool = HashMap::new();
@@ -717,6 +720,23 @@ fn merged_overrides_internal(
                 );
             }
             apply_name_tab(&mut out, &data, mode);
+            if s.enabled && INLINE_NAME_TABS.contains(&s.tab.as_str()) {
+                let map = out.inline_tab_names.entry(s.tab.clone()).or_default();
+                for (&sid, th_raw) in &data.thai {
+                    let th = th_raw.trim();
+                    if th.is_empty() {
+                        continue;
+                    }
+                    if let Some(dbl) = data.strings.get(&sid) {
+                        if let Some(en) = dbl.trim().strip_suffix(&format!(" ({th})")) {
+                            let en = en.trim();
+                            if !en.is_empty() {
+                                map.insert(en.to_string(), th.to_string());
+                            }
+                        }
+                    }
+                }
+            }
         } else {
             let legacy = is_legacy_patch_sheet(s);
             for (&sid, text) in &data.strings {
@@ -821,6 +841,48 @@ mod tests {
         assert!(pct.is_some());
         let geralt = cached_thai_name(TAB_CHARACTERS, "Geralt");
         assert!(geralt.is_some());
+
+        let mut sheets = default_sheets();
+        for s in &mut sheets {
+            if is_name_tab(s) {
+                s.enabled = s.tab == TAB_CHARACTERS;
+            }
+        }
+        let ov = merged_overrides_with_online(&sheets, false, false, &noop);
+        assert!(ov.inline_tab_names.contains_key(TAB_CHARACTERS));
+        assert!(!ov.inline_tab_names.contains_key(crate::options::TAB_PLACES));
+        assert_eq!(
+            ov.inline_tab_names
+                .get(TAB_CHARACTERS)
+                .and_then(|m| m.get("Geralt"))
+                .map(String::as_str),
+            geralt.as_deref()
+        );
+    }
+
+    #[test]
+    fn name_tabs_win_even_when_listed_before_regular_sheets() {
+        let mut sheets = default_sheets();
+        // Put name tabs BEFORE regular sheets (like settings.json after moveSheet)
+        let mut reordered: Vec<CustomSheetConfig> =
+            sheets.iter().filter(|s| is_name_tab(s)).cloned().collect();
+        reordered.extend(sheets.iter().filter(|s| !is_name_tab(s)).cloned());
+        for s in &mut reordered {
+            if is_name_tab(s) {
+                s.enabled = s.tab == TAB_CHARACTERS;
+            } else if s.sheet_id == "1eDp6YF3kdx9FXc8dfMFhz72QbH9wYJfKRx2gwvD4Wcg" {
+                s.enabled = true;
+            }
+        }
+        sheets = reordered;
+
+        let ov = merged_overrides_with_online(&sheets, false, false, &noop);
+        // 162823 ("Yennefer") is in ชื่อตัวละคร; must keep its name-tab value and plain flag
+        assert!(ov.plain.contains(&162823));
+        assert!(ov
+            .strings
+            .get(&162823)
+            .is_some_and(|v| v.contains("เยนเนเฟอร์")));
     }
 
     #[test]

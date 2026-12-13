@@ -54,6 +54,11 @@ SCENES: dict[str, dict[str, str]] = {
         "where": "เข้า Options -> Language หรือ Gameplay ที่มีรายการเมนูซ้าย + แถวตั้งค่าขวา",
         "notes": "ใช้เทียบตัวหนังสือเมนูและปุ่มตั้งค่า",
     },
+    "inline_names": {
+        "title": "7. ชื่อตัวละคร/ชื่อเมืองในประโยค (Inline Proper Names)",
+        "where": "ฉากสนทนาที่มีทั้งชื่อผู้พูดและชื่อตัวละคร/ชื่อเมืองอยู่ในประโยค (เช่น Gaunter O'Dimm พูดถึง Yennefer แห่ง Vengerberg)",
+        "notes": "ใช้เทียบการแทนชื่อตัวละครและชื่อเมืองในประโยคทั้งโหมดไทยล้วนและ 2 ภาษา",
+    },
 }
 
 DEFAULT_GAME_CANDIDATES = [

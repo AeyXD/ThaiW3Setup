@@ -6,6 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+aho-corasick.workspace = true
 chrono.workspace = true
 crc32fast.workspace = true
 flate2.workspace = true

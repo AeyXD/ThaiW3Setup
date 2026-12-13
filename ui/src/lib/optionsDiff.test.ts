@@ -13,6 +13,7 @@ function makeOptions(patch: Partial<InstallOptions> = {}): InstallOptions {
     ...DEFAULT_SUBTITLE_STYLE_OPTIONS,
     mode: "double",
     thai_first: true,
+    inline_names: true,
     storybook: true,
     thai_logo: false,
     sub_x: 0,
@@ -96,5 +97,11 @@ describe("optionsDiff", () => {
       font_book: "Srisakdi",
     });
     expect(getPendingChangeLabels(mixChanged, base)).toEqual(["ซับและฟอนต์"]);
+  });
+
+  it("detects inline_names toggle under proper-name changes", () => {
+    const base = makeOptions({ inline_names: true });
+    const toggled = makeOptions({ inline_names: false });
+    expect(getPendingChangeLabels(toggled, base)).toEqual(["คำแปลและชื่อเฉพาะ"]);
   });
 });

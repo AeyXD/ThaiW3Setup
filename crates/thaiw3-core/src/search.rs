@@ -8,6 +8,7 @@ use thiserror::Error;
 
 use crate::custom::{merged_overrides_for_search, Overrides};
 use crate::game_detect::identify;
+use crate::inline_names::InlineNameReplacer;
 use crate::options::InstallOptions;
 use crate::progress::{noop, scaled, ProgressCallback};
 use crate::sheet::{get_translations_for_search, pending_rework_origin, CellOrigin, SheetError, Translations};
@@ -113,7 +114,7 @@ impl SearchIndex {
         by_text: Option<&HashMap<String, String>>,
         overrides: &Overrides,
     ) -> Self {
-        Self::build_internal(game_path, source, english, thai, by_text, overrides, None)
+        Self::build_internal(game_path, source, english, thai, by_text, overrides, None, None)
     }
 
     pub fn from_sources(
@@ -130,6 +131,29 @@ impl SearchIndex {
             Some(&tr.by_text),
             overrides,
             Some(tr),
+            None,
+        )
+    }
+
+    pub fn from_sources_with_inline(
+        game_path: String,
+        english: &HashMap<u32, String>,
+        tr: &Translations,
+        overrides: &Overrides,
+        inline_names: bool,
+    ) -> Self {
+        let replacer = inline_names
+            .then(|| InlineNameReplacer::from_tab_names(&overrides.inline_tab_names))
+            .filter(|r| !r.is_empty());
+        Self::build_internal(
+            game_path,
+            tr.source.clone(),
+            english,
+            &tr.thai,
+            Some(&tr.by_text),
+            overrides,
+            Some(tr),
+            replacer.as_ref(),
         )
     }
 
@@ -141,6 +165,7 @@ impl SearchIndex {
         by_text: Option<&HashMap<String, String>>,
         overrides: &Overrides,
         tr_meta: Option<&Translations>,
+        replacer: Option<&InlineNameReplacer>,
     ) -> Self {
         let mut ids: Vec<u32> = english.keys().copied().collect();
         ids.sort_unstable();
@@ -158,9 +183,13 @@ impl SearchIndex {
             let keep_english = overrides.keep_english.contains(&sid);
             let has_override =
                 overrides.strings.contains_key(&sid) || overrides.keep_english.contains(&sid);
-            let th_str = thai_for(sid, &en, thai, by_text, overrides)
-                .unwrap_or("")
-                .to_string();
+            let th_raw = thai_for(sid, &en, thai, by_text, overrides).unwrap_or("");
+            let th_str = match replacer {
+                Some(r) if !keep_english && !overrides.plain.contains(&sid) && !th_raw.is_empty() => {
+                    r.replace(th_raw).into_owned()
+                }
+                _ => th_raw.to_string(),
+            };
             let is_translated = !en.trim().is_empty() && !th_str.is_empty();
 
             if is_translated {
@@ -288,11 +317,12 @@ pub fn build_search_index(
 
     progress(1.0, "พร้อมค้นหา");
     let _ = noop;
-    Ok(SearchIndex::from_sources(
+    Ok(SearchIndex::from_sources_with_inline(
         game.path.to_string_lossy().into_owned(),
         &english.strings,
         &tr,
         &overrides,
+        opts.inline_names,
     ))
 }
 
@@ -345,6 +375,49 @@ mod tests {
         let ov = idx.query("", SearchFilter::Overrides, 0, 10);
         assert_eq!(ov.rows.len(), 1);
         assert_eq!(ov.rows[0].id, 200);
+    }
+
+    #[test]
+    fn search_reflects_inline_names_toggle() {
+        let mut en = HashMap::new();
+        en.insert(100, "Geralt is here.".to_string());
+        en.insert(200, "Geralt".to_string());
+        en.insert(300, "Geralt".to_string());
+
+        let mut tr = Translations::default();
+        tr.thai.insert(100, "Geralt อยู่ที่นี่".to_string());
+
+        let mut overrides = Overrides::default();
+        let mut chars = HashMap::new();
+        chars.insert("Geralt".to_string(), "เกรอลท์".to_string());
+        overrides
+            .inline_tab_names
+            .insert(crate::options::TAB_CHARACTERS.to_string(), chars);
+        overrides.plain.insert(200);
+        overrides.strings.insert(200, "Geralt (เกรอลท์)".to_string());
+        overrides.keep_english.insert(300);
+
+        let idx_on = SearchIndex::from_sources_with_inline(
+            "G:\\W3".into(),
+            &en,
+            &tr,
+            &overrides,
+            true,
+        );
+        let q_on = idx_on.query("เกรอลท์", SearchFilter::All, 0, 10);
+        assert_eq!(q_on.rows.len(), 2); // id 100 and 200
+        assert_eq!(idx_on.query("100", SearchFilter::All, 0, 10).rows[0].th, "เกรอลท์ อยู่ที่นี่");
+        assert_eq!(idx_on.query("200", SearchFilter::All, 0, 10).rows[0].th, "Geralt (เกรอลท์)");
+        assert_eq!(idx_on.query("300", SearchFilter::All, 0, 10).rows[0].th, "Geralt");
+
+        let idx_off = SearchIndex::from_sources_with_inline(
+            "G:\\W3".into(),
+            &en,
+            &tr,
+            &overrides,
+            false,
+        );
+        assert_eq!(idx_off.query("100", SearchFilter::All, 0, 10).rows[0].th, "Geralt อยู่ที่นี่");
     }
 
     #[test]

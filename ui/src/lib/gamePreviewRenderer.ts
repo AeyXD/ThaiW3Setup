@@ -310,23 +310,25 @@ export function drawProceduralSceneBackground(
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, REF_W, REF_H);
 
-  if (sceneId === "dialog" || sceneId === "gameplay") {
+  if (sceneId === "dialog" || sceneId === "gameplay" || sceneId === "inline_names") {
     const glow = ctx.createRadialGradient(780, 380, 40, 780, 380, 780);
     glow.addColorStop(0, "rgba(182, 132, 62, 0.16)");
     glow.addColorStop(1, "rgba(10, 10, 12, 0)");
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, REF_W, REF_H);
 
-    if (sceneId === "dialog") {
+    if (sceneId === "dialog" || sceneId === "inline_names") {
       ctx.fillStyle = "rgba(10, 10, 12, 0.72)";
       ctx.fillRect(0, 820, REF_W, 260);
-      ctx.fillStyle = "rgba(18, 16, 14, 0.78)";
-      ctx.strokeStyle = "rgba(168, 131, 63, 0.35)";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.roundRect(1160, 625, 585, 195, 6);
-      ctx.fill();
-      ctx.stroke();
+      if (sceneId === "dialog") {
+        ctx.fillStyle = "rgba(18, 16, 14, 0.78)";
+        ctx.strokeStyle = "rgba(168, 131, 63, 0.35)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(1160, 625, 585, 195, 6);
+        ctx.fill();
+        ctx.stroke();
+      }
     } else {
       // Minimap circle + Quest backdrop
       ctx.strokeStyle = "rgba(182, 144, 78, 0.45)";

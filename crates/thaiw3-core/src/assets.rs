@@ -23,6 +23,7 @@ pub const PREVIEW_SCENES: &[&str] = &[
     "inventory",
     "book",
     "menu",
+    "inline_names",
 ];
 pub const BREAK_CHAR: char = '\u{200a}';
 pub const NBSP_CHAR: char = '\u{00a0}';

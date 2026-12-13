@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BookmarkPlus, Check, ChevronRight, RotateCcw, Trash2 } from "lucide-react";
+import { BookmarkPlus, Check, Trash2 } from "lucide-react";
 import { Badge, Button, Input, Panel, type Tone } from "../design/primitives";
 import { formatFontSummary } from "../lib/fontMix";
 import { deleteProfile, listProfiles, saveProfile } from "../lib/ipc";
@@ -7,9 +7,7 @@ import type { InstallOptions, SettingsProfile } from "../lib/types";
 
 interface Props {
   options: InstallOptions;
-  onUpdateOptions: (patch: Partial<InstallOptions>) => void;
   onApplyProfile: (next: InstallOptions) => void;
-  onRequestResetAll: () => void;
   onNotify?: (message: string, tone?: Tone) => void;
   onRequestConfirm?: (state: {
     title: string;
@@ -22,9 +20,7 @@ interface Props {
 
 export function ProfilesScreen({
   options,
-  onUpdateOptions,
   onApplyProfile,
-  onRequestResetAll,
   onNotify,
   onRequestConfirm,
 }: Props) {
@@ -166,70 +162,6 @@ export function ProfilesScreen({
           </div>
         )}
       </Panel>
-
-      {/* Advanced Settings Disclosure */}
-      <details className="tw-details rounded-[var(--radius-panel)] border border-[var(--border-subtle)] bg-[var(--surface-panel)] [box-shadow:var(--highlight-top)]">
-        <summary className="flex items-center justify-between gap-3 px-5 py-4 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--surface-elevated)]/60 rounded-[var(--radius-panel)]">
-          <span className="inline-flex items-center gap-2">
-            <ChevronRight className="tw-details-chevron h-4 w-4 text-[var(--ink-muted)]" strokeWidth={1.5} />
-            ตั้งค่าขั้นสูง (ช่องภาษาเกม · คืนค่าเริ่มต้นทั้งหมด)
-          </span>
-          <span className="text-xs font-normal text-[var(--ink-muted)]">
-            ช่องภาษาปัจจุบัน: {options.slot === "en" ? "English (Xbox)" : "Turkish (ไทย)"}
-          </span>
-        </summary>
-
-        <div className="space-y-5 border-t border-[var(--border-subtle)] p-5">
-          <div>
-            <div className="mb-1 text-sm font-medium text-[var(--ink-primary)]">
-              ช่องภาษาในเกม
-            </div>
-            <p className="mt-0 mb-3 text-xs text-[var(--ink-secondary)]">
-              โปรแกรมจะเลือกช่องภาษาที่เหมาะกับร้านค้าเกมให้อัตโนมัติ เปลี่ยนเฉพาะกรณีที่ตัวเกมแสดงภาษาไม่ตรง
-            </p>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {(
-                [
-                  ["tr", 'แทน Turkish (เมนูแสดง "ไทย") — แนะนำ', "ตั้งค่า > ภาษา > ไทย ภายในเกม (Steam / GOG / Epic)"],
-                  ["en", "แทนภาษาอังกฤษ (สำหรับเกมจาก Xbox)", "ตั้งค่าภาษาข้อความในเกมเป็น English"],
-                ] as const
-              ).map(([value, label, desc]) => {
-                const active = options.slot === value;
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    onClick={() => onUpdateOptions({ slot: value })}
-                    className={`rounded-[var(--radius-control)] border p-3 text-left transition-colors duration-[var(--motion-fast)] cursor-pointer ${
-                      active
-                        ? "border-[var(--accent-primary)] bg-[var(--accent-tint)] [box-shadow:var(--highlight-top)]"
-                        : "border-[var(--border-subtle)] bg-[var(--surface-elevated)] hover:border-[var(--border-strong)]"
-                    }`}
-                  >
-                    <div className="text-sm font-medium text-[var(--ink-primary)]">{label}</div>
-                    <div className="mt-1 text-xs text-[var(--ink-secondary)]">{desc}</div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-4">
-            <div>
-              <div className="text-sm font-medium text-[var(--ink-primary)]">
-                คืนค่าการตั้งค่าทั้งหมดเป็นค่าเริ่มต้น
-              </div>
-              <div className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-                รีเซ็ตฟอนต์ สี ตำแหน่ง HUD ชีตเสริม และแพตช์ใช้ร่วมทั้งหมดกลับเป็นค่าเริ่มต้นของโปรแกรม
-              </div>
-            </div>
-            <Button size="sm" variant="danger" onClick={onRequestResetAll}>
-              <RotateCcw className="h-4 w-4" strokeWidth={1.5} />
-              คืนค่าเริ่มต้นทั้งหมด
-            </Button>
-          </div>
-        </div>
-      </details>
     </div>
   );
 }

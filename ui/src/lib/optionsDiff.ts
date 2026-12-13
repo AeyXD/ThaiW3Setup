@@ -128,6 +128,7 @@ export function getPendingChangeLabels(
   }
 
   if (
+    current.inline_names !== installed.inline_names ||
     JSON.stringify(current.custom_sheets) !== JSON.stringify(installed.custom_sheets)
   ) {
     labels.push("คำแปลและชื่อเฉพาะ");
