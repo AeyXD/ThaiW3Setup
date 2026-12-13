@@ -172,7 +172,7 @@ export function AboutDialog({ open, onClose, appInfo }: Props) {
           {tab === "info" ? (
             <div className="space-y-3.5">
               <div className="flex flex-wrap items-center gap-2">
-                <Badge tone="accent">v{appInfo?.version ?? "0.7.0"}</Badge>
+                <Badge tone="accent">v{appInfo?.version ?? "0.7.1"}</Badge>
                 <Badge>
                   {appInfo?.isMacos
                     ? "macOS (Apple Silicon)"

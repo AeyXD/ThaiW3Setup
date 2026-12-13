@@ -280,7 +280,7 @@ export function AppShell({
                 {appInfo?.name ?? "ThaiW3Setup"}
               </div>
               <div className="mt-0.5 font-mono text-xs text-[var(--ink-muted)]">
-                v{appInfo?.version ?? "0.7.0"}
+                v{appInfo?.version ?? "0.7.1"}
               </div>
             </div>
           </div>

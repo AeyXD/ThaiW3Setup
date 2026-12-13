@@ -12,7 +12,7 @@ cargo build --release -p thaiw3-setup --features custom-protocol
 if errorlevel 1 exit /b 1
 
 for /f "usebackq delims=" %%v in (`powershell -NoProfile -Command "$m = [regex]::Match((Get-Content -Raw 'Cargo.toml'), 'version\s*=\s*\x22([^\x22]+)\x22'); if ($m.Success) { $m.Groups[1].Value }"`) do set "VERSION=%%v"
-if "%VERSION%"=="" set "VERSION=0.7.0"
+if "%VERSION%"=="" set "VERSION=0.7.1"
 
 echo === Staging portable build v%VERSION% ===
 if exist dist\ThaiW3Setup rmdir /s /q dist\ThaiW3Setup
