@@ -14,7 +14,7 @@ use thiserror::Error;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-use crate::assets::{font_files, storybook_files, write_mod_content, AssetError};
+use crate::assets::{font_files_mixed, storybook_files, write_mod_content, AssetError};
 use crate::bundle::BundleError;
 use crate::compat::{
     compat_mods, get_compat_mod, installed_patches, open_sources, patch_files, patch_info,
@@ -26,8 +26,8 @@ use crate::game_credits::credits_files;
 use crate::game_detect::{identify, GameInfo};
 use crate::logo::{logo_available, logo_files, LogoError};
 use crate::mods_settings::{self, ModSetting};
-use crate::options::{InstallOptions, OptionsError, SLOT_EN};
-use crate::panel_layout::{panel_files, LayoutError};
+use crate::options::{FontMix, InstallOptions, OptionsError, SLOT_EN};
+use crate::panel_layout::{panel_files_with_mix, LayoutError};
 use crate::progress::{noop, scaled, CancelToken, ProgressCallback};
 use crate::recap_script::{build_recap_menu_script, RecapScriptError};
 use crate::script_patcher::{build_scripts, PatchError, ScriptOptions, MODULES_REL, SCRIPT_FILES};
@@ -511,12 +511,12 @@ pub fn our_folders(game: &GameInfo) -> Vec<String> {
     out
 }
 
-pub fn compat_status(game: &GameInfo, font: Option<&str>) -> Vec<PatchStatus> {
+pub fn compat_status(game: &GameInfo, font_mix: Option<&FontMix>) -> Vec<PatchStatus> {
     let settings = mods_settings::read(Some(&game.path));
     let main = [MOD_FONT, MOD_LOGO];
     compat_mods()
         .iter()
-        .map(|mod_def| patch_status(&game.mods_dir(), mod_def, &settings, font, &main))
+        .map(|mod_def| patch_status(&game.mods_dir(), mod_def, &settings, font_mix, &main))
         .filter(|st| st.state != MISSING)
         .collect()
 }
@@ -553,11 +553,11 @@ pub fn status(game: &GameInfo) -> Status {
         .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
         .collect();
     let data = read_manifest(game);
-    let font = data
+    let mix = data
         .as_ref()
         .and_then(|d| d.options.as_ref())
-        .map(|o| o.font.clone());
-    let compat = compat_status(game, font.as_deref());
+        .map(InstallOptions::effective_font_mix);
+    let compat = compat_status(game, mix.as_ref());
 
     let Some(data) = data else {
         let present: Vec<String> = OUR_MODS
@@ -788,9 +788,10 @@ fn build_patches(
         let part = scaled(progress, i as f32 / total as f32, (i + 1) as f32 / total as f32);
         part(0.0, &format!("ทำแพตช์ภาษาไทยสำหรับ {}...", mod_def.label));
         let install_logo = opts.thai_logo && logo_available();
+        let mix = opts.effective_font_mix();
         let sources = open_sources(mod_def.clone(), Some(&game.mods_dir()), extra, &settings)?;
-        let (files, warnings) = patch_files(&sources, &opts.font, install_logo, &part)?;
-        let info = patch_info(&sources, &opts.font, install_logo)?;
+        let (files, warnings) = patch_files(&sources, &mix, install_logo, &part)?;
+        let info = patch_info(&sources, &mix, install_logo)?;
         write_mod_content(&staging.join(mod_def.patch).join("content"), &files)?;
         write_patch_info(&staging.join(mod_def.patch), &info)?;
         report.mods.push(mod_def.patch.to_string());
@@ -838,7 +839,8 @@ fn build_mods(
     report.fetched = tr.age_text();
 
     let p_custom = scaled(progress, 0.38, 0.45);
-    let overrides = merged_overrides(&opts.custom_sheets, force_download, &p_custom);
+    let mut overrides = merged_overrides(&opts.custom_sheets, force_download, &p_custom);
+    overrides.apply_rework_priority(&tr);
     cancel.check()?;
     report.custom = overrides.strings.len();
 
@@ -891,9 +893,10 @@ fn build_mods(
         tracing::info!(count = leave.len(), "leaving files to patched UI mods");
     }
 
-    let mut gui_files = font_files(&opts.font)?;
+    let mix = opts.effective_font_mix();
+    let mut gui_files = font_files_mixed(&mix)?;
     let p_layout = scaled(progress, 0.78, 0.80);
-    match panel_files(&game.content0(), &p_layout) {
+    match panel_files_with_mix(&game.content0(), &mix, &p_layout) {
         Ok(panels) => gui_files.extend(panels),
         Err(err) => {
             tracing::warn!(%err, "panel layout skipped");
@@ -1405,7 +1408,8 @@ pub fn check_coverage(
     report.fetched = tr.age_text();
 
     let p_custom = scaled(progress, 0.8, 0.95);
-    let overrides = merged_overrides(&opts.custom_sheets, true, &p_custom);
+    let mut overrides = merged_overrides(&opts.custom_sheets, true, &p_custom);
+    overrides.apply_rework_priority(&tr);
     report.custom = overrides.strings.len();
 
     let (translated, total) = coverage(&game, &tr.thai, Some(&tr.by_text), &overrides)?;
@@ -1445,10 +1449,11 @@ pub fn export_patch_zip(
     let sources = open_sources(mod_def.clone(), mods_dir_buf.as_deref(), source, &settings)?;
     report.source = sources.origin.clone();
     let install_logo = opts.thai_logo && logo_available();
+    let mix = opts.effective_font_mix();
     let p_patch = scaled(progress, 0.0, 0.85);
-    let (files, warnings) = patch_files(&sources, &opts.font, install_logo, &p_patch)?;
+    let (files, warnings) = patch_files(&sources, &mix, install_logo, &p_patch)?;
     report.warnings = warnings;
-    let info = patch_info(&sources, &opts.font, install_logo)?;
+    let info = patch_info(&sources, &mix, install_logo)?;
 
     let zip_name = mod_def.zip_name();
     progress(0.9, &format!("สร้างไฟล์ {zip_name}..."));

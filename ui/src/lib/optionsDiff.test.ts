@@ -84,4 +84,17 @@ describe("optionsDiff", () => {
   it("counts enabled community name tabs", () => {
     expect(countEnabledNameTabs(makeOptions())).toEqual({ enabled: 1, total: 2 });
   });
+
+  it("detects mix-font changes without false positives when secondary slots are empty", () => {
+    const base = makeOptions();
+    const mixOffToEmptyOn = makeOptions({ mix_fonts: true });
+    expect(getPendingChangeLabels(mixOffToEmptyOn, base)).toEqual([]);
+
+    const mixChanged = makeOptions({
+      mix_fonts: true,
+      font_dialog: "Prompt",
+      font_book: "Srisakdi",
+    });
+    expect(getPendingChangeLabels(mixChanged, base)).toEqual(["ซับและฟอนต์"]);
+  });
 });

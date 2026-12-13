@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { effectiveFontForSlot, effectiveFontMix, uniqueActiveFonts } from "../lib/fontMix";
 import {
   detectGames,
   getCompatStatus,
@@ -17,6 +18,7 @@ import type {
   CompatModDto,
   FontAtlas,
   FontFamilyAtlas,
+  FontMixConfig,
   FontsMeta,
   GameInfo,
   InstallOptions,
@@ -84,7 +86,7 @@ export function useWorkspace(): WorkspaceState {
     return req;
   }, []);
 
-  const refreshStatusFor = useCallback(async (gamePath: string, font?: string) => {
+  const refreshStatusFor = useCallback(async (gamePath: string, fontMix?: FontMixConfig) => {
     if (!gamePath) {
       setCurrentGame(null);
       setStatus(null);
@@ -95,7 +97,7 @@ export function useWorkspace(): WorkspaceState {
       const [info, st, cs] = await Promise.all([
         identifyGame(gamePath),
         getInstallStatus(gamePath),
-        getCompatStatus(gamePath, font),
+        getCompatStatus(gamePath, fontMix?.base, fontMix),
       ]);
       setCurrentGame(info);
       setStatus(st);
@@ -131,7 +133,7 @@ export function useWorkspace(): WorkspaceState {
       setPreviewAssets(prevAssets);
       setReady(true);
       if (resolvedOpts.game_path) {
-        refreshStatusFor(resolvedOpts.game_path, resolvedOpts.font);
+        refreshStatusFor(resolvedOpts.game_path, effectiveFontMix(resolvedOpts));
       }
     })();
     return () => {
@@ -139,22 +141,46 @@ export function useWorkspace(): WorkspaceState {
     };
   }, [refreshStatusFor]);
 
+  const dialogFontKey = options ? effectiveFontForSlot(options, "dialog") : "";
+  const activeFontsKey = options ? uniqueActiveFonts(options).join("|") : "";
+
   useEffect(() => {
-    const fontKey = options?.font;
-    if (!fontKey) return;
+    if (!dialogFontKey) return;
     let alive = true;
-    getFontGlyphs(fontKey)
+    getFontGlyphs(dialogFontKey)
       .then((atlas) => {
         if (alive) setFontAtlas(atlas);
       })
       .catch(() => {
         if (alive) setFontAtlas(null);
       });
-    void ensureFontFamily(fontKey);
     return () => {
       alive = false;
     };
-  }, [options?.font, ensureFontFamily]);
+  }, [dialogFontKey]);
+
+  useEffect(() => {
+    if (!activeFontsKey) return;
+    for (const k of activeFontsKey.split("|")) {
+      if (k) void ensureFontFamily(k);
+    }
+  }, [activeFontsKey, ensureFontFamily]);
+
+  const compatMixKey = options ? JSON.stringify(effectiveFontMix(options)) : "";
+  const currentGamePath = options?.game_path ?? "";
+  useEffect(() => {
+    if (!ready || !currentGamePath || !compatMixKey) return;
+    const mix = JSON.parse(compatMixKey) as FontMixConfig;
+    let alive = true;
+    getCompatStatus(currentGamePath, mix.base, mix)
+      .then((cs) => {
+        if (alive) setCompatStatuses(cs);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [ready, currentGamePath, compatMixKey]);
 
   const scheduleSave = useCallback((next: InstallOptions) => {
     if (saveTimer.current !== null) {
@@ -193,9 +219,9 @@ export function useWorkspace(): WorkspaceState {
         saveOptions(next).catch(() => {});
         return next;
       });
-      await refreshStatusFor(canonical, options?.font);
+      await refreshStatusFor(canonical, options ? effectiveFontMix(options) : undefined);
     },
-    [options?.font, refreshStatusFor],
+    [options, refreshStatusFor],
   );
 
   const refreshGames = useCallback(async () => {
@@ -206,16 +232,16 @@ export function useWorkspace(): WorkspaceState {
   const refreshStatus = useCallback(
     async (gamePathOverride?: string) => {
       const p = gamePathOverride ?? options?.game_path ?? "";
-      await refreshStatusFor(p, options?.font);
+      await refreshStatusFor(p, options ? effectiveFontMix(options) : undefined);
     },
-    [options?.font, options?.game_path, refreshStatusFor],
+    [options, refreshStatusFor],
   );
 
   const resetAllOptions = useCallback(async () => {
     const fresh = await resetOptions();
     setOptions(fresh);
     if (fresh.game_path) {
-      await refreshStatusFor(fresh.game_path, fresh.font);
+      await refreshStatusFor(fresh.game_path, effectiveFontMix(fresh));
     }
   }, [refreshStatusFor]);
 

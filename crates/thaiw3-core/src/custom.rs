@@ -22,7 +22,8 @@ use crate::paths::{assets_dir, cache_dir};
 use crate::progress::{noop, scaled, ProgressCallback};
 use crate::rich_color::{ColorWorkbook, FillKind, SheetRef};
 use crate::sheet::{
-    col_letter, download_sheet_xlsx, fetch_sheet_gids, now_secs, CellOrigin, CACHE_MAX_AGE,
+    col_letter, download_sheet_xlsx, fetch_sheet_gids, now_secs, CellOrigin, Translations,
+    CACHE_MAX_AGE, REWORK_SHEET_ID,
 };
 
 pub const SHEET_URL_TEMPLATE: &str = "https://docs.google.com/spreadsheets/d/{id}";
@@ -30,6 +31,14 @@ pub const REWORK_NAME: &str = "ThaiW3 - ปรับปรุงใหม่";
 pub const REWORK_TAB: &str = "ภาษาไทย - รอปล่อย";
 pub const UNLOCK_CODE: &str = "w3beta";
 pub const CUSTOM_FORMAT: u32 = 2;
+pub const LEGACY_MISSING_SHEET_ID: &str = "16rgIGMmFzO1GsS-JdNXbkgTRaEma6LOuR_2EF76-TuQ";
+pub const LEGACY_IMPROVE_SHEET_ID: &str = "1eDp6YF3kdx9FXc8dfMFhz72QbH9wYJfKRx2gwvD4Wcg";
+
+pub fn is_legacy_patch_sheet(s: &CustomSheetConfig) -> bool {
+    s.sheet_id == LEGACY_MISSING_SHEET_ID
+        || s.sheet_id == LEGACY_IMPROVE_SHEET_ID
+        || (s.sheet_id == COMMUNITY_ID && s.tab == UNTRANSLATED_TAB)
+}
 
 #[derive(Debug, Error)]
 pub enum CustomError {
@@ -68,6 +77,7 @@ pub struct Overrides {
     pub done: HashSet<u32>,
     pub excluded: HashSet<u32>,
     pub origins: HashMap<u32, CellOrigin>,
+    pub legacy_patch: HashSet<u32>,
 }
 
 impl Overrides {
@@ -76,11 +86,28 @@ impl Overrides {
             && !self.missing.contains(&sid)
             && (translated || self.done.contains(&sid))
     }
+
+    /// Let migrated categories in `REWORK_SHEET_ID` win over legacy patch sheets
+    /// (`ข้อความที่หายไป`, `Untranslated`, `ปรับปรุงการแปล`) while keeping non-migrated
+    /// entries and user/style sheets intact.
+    pub fn apply_rework_priority(&mut self, tr: &Translations) {
+        let suppressed: Vec<u32> = self
+            .legacy_patch
+            .iter()
+            .copied()
+            .filter(|&sid| tr.is_rework_id(sid))
+            .collect();
+        for sid in suppressed {
+            self.strings.remove(&sid);
+            self.origins.remove(&sid);
+            self.legacy_patch.remove(&sid);
+        }
+    }
 }
 
 pub fn hidden_sheets() -> Vec<CustomSheetConfig> {
     vec![CustomSheetConfig {
-        sheet_id: "126vDT8d3oQkt_-XsLT8Ii1bTu-ZdrxHKHvMXgT5AGSc".into(),
+        sheet_id: REWORK_SHEET_ID.into(),
         name: format!("{REWORK_NAME} (รอปล่อย)"),
         enabled: true,
         tab: REWORK_TAB.into(),
@@ -691,11 +718,17 @@ fn merged_overrides_internal(
             }
             apply_name_tab(&mut out, &data, mode);
         } else {
+            let legacy = is_legacy_patch_sheet(s);
             for (&sid, text) in &data.strings {
                 out.strings.insert(sid, text.clone());
                 out.keep_english.remove(&sid);
                 out.missing.remove(&sid);
                 out.excluded.remove(&sid);
+                if legacy {
+                    out.legacy_patch.insert(sid);
+                } else {
+                    out.legacy_patch.remove(&sid);
+                }
             }
             for (&sid, &row) in &data.rows {
                 let has_text = data.strings.get(&sid).is_some_and(|v| !v.is_empty());
@@ -753,6 +786,7 @@ fn apply_name_tab(out: &mut Overrides, data: &CustomData, mode: &str) {
 
     for sid in all_ids {
         out.plain.insert(sid);
+        out.legacy_patch.remove(&sid);
         if let Some(val) = shown.get(&sid).filter(|v| !v.is_empty()) {
             out.strings.insert(sid, val.clone());
             out.keep_english.remove(&sid);
@@ -787,5 +821,47 @@ mod tests {
         assert!(pct.is_some());
         let geralt = cached_thai_name(TAB_CHARACTERS, "Geralt");
         assert!(geralt.is_some());
+    }
+
+    #[test]
+    fn rework_priority_suppresses_legacy_patch_only_for_rework_ids() {
+        use crate::sheet::SheetOriginMeta;
+
+        let mut tr = Translations::default();
+        tr.origin_sheets.push(SheetOriginMeta {
+            sheet_id: REWORK_SHEET_ID.into(),
+            tab: "บทสนทนา".into(),
+            gid: Some(753220311),
+            col: "C".into(),
+            label: "บทสนทนา".into(),
+        });
+        tr.origin_sheets.push(SheetOriginMeta {
+            sheet_id: "1YZvH6sd3XjPcLmz5nlRVkHd2Wm1psU1KthHtwSeG3t4".into(),
+            tab: "NextGen".into(),
+            gid: Some(0),
+            col: "E".into(),
+            label: "NextGen".into(),
+        });
+        tr.thai.insert(100, "บทสนทนาใหม่".into());
+        tr.id_origins.insert(100, (0, 2));
+        tr.thai.insert(200, "ข้อความเก่า".into());
+        tr.id_origins.insert(200, (1, 5));
+        tr.thai.insert(300, "บทสนทนาใหม่ 2".into());
+        tr.id_origins.insert(300, (0, 3));
+
+        let mut ov = Overrides::default();
+        // Legacy patch overrides ID 100 (rework -> should be suppressed) and ID 200 (not rework -> keep)
+        ov.strings.insert(100, "คำแปลตกหล่นเก่า".into());
+        ov.legacy_patch.insert(100);
+        ov.strings.insert(200, "คำแปลเสริม UI".into());
+        ov.legacy_patch.insert(200);
+        // Non-legacy custom sheet overrides ID 300 (rework -> should be preserved)
+        ov.strings.insert(300, "ซับนรก".into());
+
+        ov.apply_rework_priority(&tr);
+
+        assert!(!ov.strings.contains_key(&100));
+        assert_eq!(ov.strings.get(&200).map(String::as_str), Some("คำแปลเสริม UI"));
+        assert_eq!(ov.strings.get(&300).map(String::as_str), Some("ซับนรก"));
     }
 }

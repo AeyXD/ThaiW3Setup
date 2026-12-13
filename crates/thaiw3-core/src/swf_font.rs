@@ -18,6 +18,10 @@ pub const CR2W_FILE_SIZES: [usize; 2] = [24, 28];
 pub const CR2W_EXPORT_SIZE: usize = 385;
 pub const CR2W_SWF_SIZE: usize = 597;
 
+pub const FACE_DIALOG: &str = "Thai_Dialog";
+pub const FACE_TITLE: &str = "Thai_Titles";
+pub const FACE_BOOK: &str = "Thai_BooksF";
+
 #[derive(Debug, Error)]
 pub enum SwfFontError {
     #[error("{0}")]
@@ -770,6 +774,149 @@ where
     Ok(result)
 }
 
+fn clone_define_font3(d: &[u8], new_id: u16, new_name: &str) -> Result<Vec<u8>, SwfFontError> {
+    if d.len() < 5 {
+        return Err(SwfFontError::Invalid("truncated DefineFont3 tag".into()));
+    }
+    let old_nl = d[4] as usize;
+    if 5 + old_nl > d.len() {
+        return Err(SwfFontError::Invalid("truncated DefineFont3 name".into()));
+    }
+    let trailing_nul = old_nl > 0 && d[5 + old_nl - 1] == 0;
+    let mut name_bytes = new_name.as_bytes().to_vec();
+    if trailing_nul {
+        name_bytes.push(0);
+    }
+    if name_bytes.len() > 255 {
+        return Err(SwfFontError::Invalid("font name too long".into()));
+    }
+    let mut out = Vec::with_capacity(5 + name_bytes.len() + (d.len() - (5 + old_nl)));
+    out.extend_from_slice(&new_id.to_le_bytes());
+    out.push(d[2]);
+    out.push(d[3]);
+    out.push(name_bytes.len() as u8);
+    out.extend_from_slice(&name_bytes);
+    out.extend_from_slice(&d[5 + old_nl..]);
+    Ok(out)
+}
+
+/// Embed cloned `DefineFont3` tags from `(face_name, redswf)` pairs into `base_redswf`.
+pub fn embed_font_faces(base_redswf: &[u8], extras: &[(&str, &[u8])]) -> Result<Vec<u8>, SwfFontError> {
+    if extras.is_empty() {
+        return Ok(base_redswf.to_vec());
+    }
+
+    let mut cloned_tags = Vec::new();
+    let mut next_id: u16 = 100;
+    for &(face_name, extra_redswf) in extras {
+        let extra_body = swf_body(extra_redswf)?;
+        let mut found_any = false;
+        for (code, d) in tags(&extra_body) {
+            if code == 75 {
+                cloned_tags.push(clone_define_font3(d, next_id, face_name)?);
+                next_id = next_id
+                    .checked_add(1)
+                    .ok_or_else(|| SwfFontError::Invalid("SWF character ID overflow".into()))?;
+                found_any = true;
+            }
+        }
+        if !found_any {
+            return Err(SwfFontError::Invalid(format!(
+                "extra font for {face_name} has no DefineFont3 tag"
+            )));
+        }
+    }
+
+    let at = CR2W_SWF_SIZE + 4;
+    if base_redswf.len() < at + 8 {
+        return Err(SwfFontError::Invalid("not a fonts redswf".into()));
+    }
+    let sig = &base_redswf[at..at + 3];
+    if sig != b"FWS" && sig != b"GFX" && sig != b"CWS" && sig != b"CFX" {
+        return Err(SwfFontError::Invalid("not a fonts redswf".into()));
+    }
+    let stored = u32::from_le_bytes(base_redswf[CR2W_SWF_SIZE..at].try_into().unwrap()) as usize;
+    let packed = sig == b"CWS" || sig == b"CFX";
+    let raw = &base_redswf[at..at + stored];
+    let swf = if packed {
+        let mut out = raw[..8].to_vec();
+        let mut dec = ZlibDecoder::new(&raw[8..]);
+        dec.read_to_end(&mut out)?;
+        out
+    } else {
+        raw.to_vec()
+    };
+
+    let nbits = (swf[8] >> 3) as usize;
+    let mut p = 8 + (5 + 4 * nbits).div_ceil(8) + 4;
+    let mut out_body = Vec::with_capacity(swf.len() + cloned_tags.iter().map(|t| t.len() + 6).sum::<usize>());
+    out_body.extend_from_slice(&swf[8..p]);
+    let mut inserted = false;
+
+    while p + 2 <= swf.len() {
+        let code_len = u16::from_le_bytes([swf[p], swf[p + 1]]);
+        let tag = code_len >> 6;
+        let mut ln = (code_len & 0x3F) as usize;
+        let mut hp = p + 2;
+        if ln == 0x3F {
+            ln = u32::from_le_bytes(swf[hp..hp + 4].try_into().unwrap()) as usize;
+            hp += 4;
+        }
+        if !inserted && (tag == 1 || tag == 0) {
+            for tag_body in &cloned_tags {
+                let hdr = ((75u16 << 6) | 0x3F).to_le_bytes();
+                out_body.extend_from_slice(&hdr);
+                out_body.extend_from_slice(&(tag_body.len() as u32).to_le_bytes());
+                out_body.extend_from_slice(tag_body);
+            }
+            inserted = true;
+        }
+        out_body.extend_from_slice(&swf[p..hp + ln]);
+        p = hp + ln;
+        if tag == 0 {
+            break;
+        }
+    }
+    if !inserted {
+        for tag_body in &cloned_tags {
+            let hdr = ((75u16 << 6) | 0x3F).to_le_bytes();
+            out_body.extend_from_slice(&hdr);
+            out_body.extend_from_slice(&(tag_body.len() as u32).to_le_bytes());
+            out_body.extend_from_slice(tag_body);
+        }
+    }
+
+    let mut new_swf = Vec::new();
+    new_swf.extend_from_slice(&swf[..4]);
+    new_swf.extend_from_slice(&((out_body.len() + 8) as u32).to_le_bytes());
+    if packed {
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::best());
+        enc.write_all(&out_body)?;
+        new_swf.extend_from_slice(&enc.finish()?);
+    } else {
+        new_swf.extend_from_slice(&out_body);
+    }
+
+    let delta = new_swf.len() as i64 - stored as i64;
+    let mut head = base_redswf[..at].to_vec();
+    for off in [
+        CR2W_FILE_SIZES[0],
+        CR2W_FILE_SIZES[1],
+        CR2W_EXPORT_SIZE,
+        CR2W_SWF_SIZE,
+    ] {
+        let cur = u32::from_le_bytes(head[off..off + 4].try_into().unwrap()) as i64;
+        let updated = (cur + delta) as u32;
+        head[off..off + 4].copy_from_slice(&updated.to_le_bytes());
+    }
+
+    let mut result = Vec::with_capacity(head.len() + new_swf.len() + (base_redswf.len() - at - stored));
+    result.extend_from_slice(&head);
+    result.extend_from_slice(&new_swf);
+    result.extend_from_slice(&base_redswf[at + stored..]);
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -834,6 +981,40 @@ mod tests {
                     blank.contours(idx).unwrap().is_empty(),
                     "expected empty contours at glyph {idx} of {}",
                     blank.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn embed_font_faces_packs_all_variants_with_thai_glyphs() {
+        let base = font_files("CSPraKas").unwrap();
+        let dlg = font_files("Prompt").unwrap();
+        let ttl = font_files("Mahaniyom").unwrap();
+        let bk = font_files("Srisakdi").unwrap();
+
+        let mixed = embed_font_faces(
+            &base[0].data,
+            &[
+                (FACE_DIALOG, &dlg[0].data),
+                (FACE_TITLE, &ttl[0].data),
+                (FACE_BOOK, &bk[0].data),
+            ],
+        )
+        .unwrap();
+
+        let fonts = load_fonts(&mixed).unwrap();
+        assert_eq!(fonts.len(), 12);
+        for face in ["PF Din Text Cond Pro", FACE_DIALOG, FACE_TITLE, FACE_BOOK] {
+            let group: Vec<&Font> = fonts.iter().filter(|f| f.name == face).collect();
+            assert_eq!(group.len(), 3, "expected 3 variants for {face}");
+            assert!(group.iter().any(|f| !f.bold && !f.italic));
+            assert!(group.iter().any(|f| f.bold && !f.italic));
+            assert!(group.iter().any(|f| !f.bold && f.italic));
+            for f in group {
+                assert!(
+                    f.glyphs.contains_key(&('ก' as u32)),
+                    "missing Thai glyph in {face}"
                 );
             }
         }

@@ -21,11 +21,15 @@ use crate::compat_text::{
 };
 use crate::logo::{load_logo, patch_menu, LogoError, MENU_FILES};
 use crate::mods_settings::{disabled, loses_to, ModSetting};
+use crate::options::FontMix;
 use crate::panel_layout::{
-    restyle_panel, LayoutError, PANELS, ROW_PANELS, STARTUP_PANELS, TOOLTIP_PANELS,
+    mix_face_for_panel, restyle_panel_with_font, LayoutError, PANELS, ROW_PANELS, STARTUP_PANELS,
+    TOOLTIP_PANELS,
 };
 use crate::progress::ProgressCallback;
-use crate::swf_font::{alias_glyphs, merge_glyphs};
+use crate::swf_font::{
+    alias_glyphs, embed_font_faces, merge_glyphs, FACE_BOOK, FACE_DIALOG, FACE_TITLE,
+};
 use crate::VERSION;
 
 pub const PATCH_INFO: &str = "thai_patch.json";
@@ -420,9 +424,10 @@ fn laid_out(path: &str) -> bool {
         || (PANELS.iter().any(|p| path.starts_with(p)) && path.ends_with(".redswf"))
 }
 
-fn wanted(mod_def: &CompatMod, path: &str, thai_logo: bool) -> bool {
+fn wanted(mod_def: &CompatMod, path: &str, thai_logo: bool, mix: &FontMix) -> bool {
     path == FONT_PATH
         || laid_out(path)
+        || mix_face_for_panel(path, mix).is_some()
         || (thai_logo && MENU_FILES.contains(&path))
         || (!mod_def.texts.is_empty() && path.ends_with(".redswf"))
 }
@@ -431,14 +436,32 @@ fn patch_one(
     mod_def: &CompatMod,
     path: &str,
     data: &[u8],
-    font: &str,
+    mix: &FontMix,
     thai_logo: bool,
     logo: &OnceLock<Result<image::RgbaImage, LogoError>>,
 ) -> Result<Option<Vec<u8>>, CompatError> {
     if path == FONT_PATH {
-        let donor = font_files(font)?;
+        let donor = font_files(&mix.base)?;
         let merged = merge_glyphs(data, &donor[0].data)?;
-        return Ok(Some(alias_glyphs(&merged, &glyph_aliases())?));
+        let aliased = alias_glyphs(&merged, &glyph_aliases())?;
+        if !mix.is_mixed() {
+            return Ok(Some(aliased));
+        }
+        let mut loaded: Vec<(&str, Vec<BundleFile>)> = Vec::new();
+        for (face, slot) in [
+            (FACE_DIALOG, &mix.dialog),
+            (FACE_TITLE, &mix.title),
+            (FACE_BOOK, &mix.book),
+        ] {
+            if let Some(ref key) = slot {
+                loaded.push((face, font_files(key)?));
+            }
+        }
+        let extras: Vec<(&str, &[u8])> = loaded
+            .iter()
+            .map(|(face, files)| (*face, files[0].data.as_slice()))
+            .collect();
+        return Ok(Some(embed_font_faces(&aliased, &extras)?));
     }
     let titles = if thai_logo && MENU_FILES.contains(&path) {
         Some(&mod_def.titles)
@@ -447,15 +470,17 @@ fn patch_one(
     };
     let has_texts = !mod_def.texts.is_empty() || titles.is_some();
     let is_layout = laid_out(path);
+    let font_face = mix_face_for_panel(path, mix);
     let mut out: Option<Vec<u8>> = None;
-    if has_texts || is_layout {
+    if has_texts || is_layout || font_face.is_some() {
         let rewriter = |body: &[u8]| apply_translator(body, &mod_def.texts, titles);
-        let res = restyle_panel(
+        let res = restyle_panel_with_font(
             data,
             ROW_PANELS.contains(&path),
             TOOLTIP_PANELS.contains(&path),
             if has_texts { Some(&rewriter) } else { None },
             is_layout,
+            font_face,
         );
         match res {
             Ok(v) => out = v,
@@ -480,7 +505,7 @@ fn patch_one(
 
 pub fn patch_files(
     sources: &Sources,
-    font: &str,
+    mix: &FontMix,
     thai_logo: bool,
     progress: ProgressCallback<'_>,
 ) -> Result<(Vec<BundleFile>, Vec<String>), CompatError> {
@@ -493,7 +518,7 @@ pub fn patch_files(
 
     for (name, bundle) in sorted_bundles {
         progress(0.0, &format!("อ่านไฟล์ {name}..."));
-        for f in iter_bundle(bundle, |n, _| wanted(mod_def, n, thai_logo) && !found.contains_key(n))?
+        for f in iter_bundle(bundle, |n, _| wanted(mod_def, n, thai_logo, mix) && !found.contains_key(n))?
         {
             found.insert(f.path, f.data);
         }
@@ -507,14 +532,14 @@ pub fn patch_files(
     for (i, (path, data)) in found.iter().enumerate() {
         let short = path.rsplit('\\').next().unwrap_or(path);
         progress(i as f32 / total as f32, &format!("ทำแพตช์ {label}: {short}..."));
-        let out = match patch_one(mod_def, path, data, font, thai_logo, &logo_lock) {
+        let out = match patch_one(mod_def, path, data, mix, thai_logo, &logo_lock) {
             Ok(v) => v,
             Err(CompatError::Logo(err)) => {
                 tracing::warn!(label, short, %err, "logo skipped");
                 warnings.push(format!(
                     "ใส่โลโก้ภาษาไทยในเมนูของ {label} ไม่ได้ จะเห็นโลโก้ของ {label} แทน"
                 ));
-                patch_one(mod_def, path, data, font, false, &logo_lock).unwrap_or(None)
+                patch_one(mod_def, path, data, mix, false, &logo_lock).unwrap_or(None)
             }
             Err(err) => {
                 tracing::warn!(label, short, %err, "left out of compat patch");
@@ -554,9 +579,26 @@ pub struct PatchInfo {
     pub version: String,
     pub created: String,
     pub font: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_dialog: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_book: Option<String>,
     pub thai_logo: bool,
     pub sources: BTreeMap<String, String>,
     pub texts: String,
+}
+
+impl PatchInfo {
+    pub fn font_mix(&self) -> FontMix {
+        FontMix {
+            base: self.font.clone(),
+            dialog: self.font_dialog.clone(),
+            title: self.font_title.clone(),
+            book: self.font_book.clone(),
+        }
+    }
 }
 
 pub fn texts_hash(mod_def: &CompatMod) -> String {
@@ -581,12 +623,15 @@ pub fn texts_hash(mod_def: &CompatMod) -> String {
         .collect()
 }
 
-pub fn patch_info(sources: &Sources, font: &str, thai_logo: bool) -> Result<PatchInfo, CompatError> {
+pub fn patch_info(sources: &Sources, mix: &FontMix, thai_logo: bool) -> Result<PatchInfo, CompatError> {
     Ok(PatchInfo {
         mod_key: sources.mod_def.key.to_string(),
         version: VERSION.to_string(),
         created: Local::now().format("%Y-%m-%d %H:%M").to_string(),
-        font: font.to_string(),
+        font: mix.base.clone(),
+        font_dialog: mix.dialog.clone(),
+        font_title: mix.title.clone(),
+        font_book: mix.book.clone(),
         thai_logo,
         sources: sources.hashes()?,
         texts: texts_hash(&sources.mod_def),
@@ -752,7 +797,7 @@ pub fn patch_status(
     mods_dir: &Path,
     mod_def: &CompatMod,
     settings: &HashMap<String, ModSetting>,
-    font: Option<&str>,
+    font_mix: Option<&FontMix>,
     main: &[&str],
 ) -> PatchStatus {
     let parts = game_parts(mods_dir, mod_def, settings);
@@ -782,7 +827,7 @@ pub fn patch_status(
         .iter()
         .filter_map(|(name, path)| file_sha1(path).ok().map(|h| (name.clone(), h)))
         .collect();
-    let font_mismatch = font.is_some_and(|f| info.font != f);
+    let font_mismatch = font_mix.is_some_and(|m| info.font_mix() != *m);
     if current != info.sources || font_mismatch || info.texts != texts_hash(mod_def) {
         return PatchStatus {
             mod_def: mod_def.clone(),
@@ -858,11 +903,26 @@ pub fn patch_readme(mod_def: &CompatMod, info: &PatchInfo) -> String {
         .keys()
         .map(|name| format!("   - {name}"))
         .collect();
+    let mut mix_parts = Vec::new();
+    if let Some(ref f) = info.font_dialog {
+        mix_parts.push(format!("สนทนา: {f}"));
+    }
+    if let Some(ref f) = info.font_title {
+        mix_parts.push(format!("หัวข้อ: {f}"));
+    }
+    if let Some(ref f) = info.font_book {
+        mix_parts.push(format!("หนังสือ: {f}"));
+    }
+    let font_summary = if mix_parts.is_empty() {
+        info.font.clone()
+    } else {
+        format!("{} ({})", info.font, mix_parts.join(", "))
+    };
     format!(
         "แพตช์ภาษาไทยสำหรับ {} สร้างโดย ThaiW3Setup v{VERSION} เมื่อ {}\nฟอนต์ไทย: {}\nสร้างจาก {} ส่วนต่อไปนี้\n{}\n\nแพตช์นี้แปลข้อความของ {} เป็นภาษาไทย ใส่อักษรไทยในฟอนต์ และจัดบรรทัดหน้าเมนูให้อ่านภาษาไทยได้\nหน้าตั้งค่าของ {} ยังเป็นภาษาอังกฤษ\nภาษาไทยหลัก (modThai...) ต้องติดตั้งด้วย ThaiW3Setup หลังลงแพตช์นี้ เพื่อให้เว้นไฟล์ของ {} ไว้\n\nวิธีติดตั้งด้วย The Witcher 3 Mod Manager\n{}\n\nติดตั้งเอง: คัดลอกโฟลเดอร์ mods/{} ไปไว้ในโฟลเดอร์ mods ของเกม\nถ้าเลิกใช้ {} ให้ลบหรือปิด {} ด้วย\n",
         mod_def.label,
         info.created,
-        info.font,
+        font_summary,
         mod_def.label,
         parts.join("\n"),
         mod_def.label,
@@ -873,4 +933,78 @@ pub fn patch_readme(mod_def: &CompatMod, info: &PatchInfo) -> String {
         mod_def.label,
         mod_def.patch
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_patch_info_deserializes_as_single_font_mix() {
+        let json = r#"{
+            "mod": "inkandiron",
+            "version": "0.7.0",
+            "created": "2026-12-01 10:00",
+            "font": "CSPraKas",
+            "thai_logo": false,
+            "sources": {},
+            "texts": "abc"
+        }"#;
+        let info: PatchInfo = serde_json::from_str(json).unwrap();
+        assert_eq!(info.font_mix(), FontMix::single("CSPraKas"));
+    }
+
+    #[test]
+    fn patch_status_detects_mix_font_mismatch_as_stale() {
+        let root = std::env::temp_dir().join(format!(
+            "thaiw3_compat_mix_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let mods_dir = root.join("mods");
+        let mod_def = &compat_mods()[0];
+        let src_dir = mods_dir.join(format!("{}Main", mod_def.prefix)).join("content");
+        let patch_dir = mods_dir.join(mod_def.patch);
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::create_dir_all(&patch_dir).unwrap();
+        let bundle_path = src_dir.join(BUNDLE);
+        fs::write(&bundle_path, b"dummy").unwrap();
+
+        let mut sources = BTreeMap::new();
+        sources.insert(
+            format!("{}Main", mod_def.prefix),
+            file_sha1(&bundle_path).unwrap(),
+        );
+        let saved_mix = FontMix {
+            base: "CSPraKas".into(),
+            dialog: Some("Prompt".into()),
+            title: Some("Mahaniyom".into()),
+            book: Some("Srisakdi".into()),
+        };
+        let info = PatchInfo {
+            mod_key: mod_def.key.to_string(),
+            version: VERSION.to_string(),
+            created: "2026-12-13 15:00".into(),
+            font: saved_mix.base.clone(),
+            font_dialog: saved_mix.dialog.clone(),
+            font_title: saved_mix.title.clone(),
+            font_book: saved_mix.book.clone(),
+            thai_logo: false,
+            sources,
+            texts: texts_hash(mod_def),
+        };
+        write_patch_info(&patch_dir, &info).unwrap();
+
+        let settings = HashMap::new();
+        let st_ok = patch_status(&mods_dir, mod_def, &settings, Some(&saved_mix), &[]);
+        assert_eq!(st_ok.state, OK);
+
+        let changed_mix = FontMix {
+            book: Some("Sarabun".into()),
+            ..saved_mix.clone()
+        };
+        let st_stale = patch_status(&mods_dir, mod_def, &settings, Some(&changed_mix), &[]);
+        assert_eq!(st_stale.state, STALE);
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }

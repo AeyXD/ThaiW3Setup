@@ -247,6 +247,7 @@ export function buildSceneRegions(
     regions.push({
       id: "dialog-sub",
       label: "ซับฉากสนทนา",
+      fontSlot: "dialog",
       x: subX,
       y: subY,
       w: subW,
@@ -271,6 +272,7 @@ export function buildSceneRegions(
       regions.push({
         id: "dialog-choice-header",
         label: "ชื่อผู้เลือกตอบ",
+        fontSlot: "dialog",
         x: choiceX,
         y: Math.round(633 + chcDy),
         w: Math.round(360 * sc),
@@ -299,6 +301,7 @@ export function buildSceneRegions(
     regions.push({
       id: "dialog-choices",
       label: "กล่องตัวเลือกบทสนทนา",
+      fontSlot: "dialog",
       x: choiceX,
       y: choiceY,
       w: choiceW,
@@ -348,6 +351,7 @@ export function buildSceneRegions(
     regions.push({
       id: "gameplay-sub",
       label: "ซับระหว่างเล่น",
+      fontSlot: "dialog",
       x: subX,
       y: subY,
       w: subW,
@@ -372,6 +376,7 @@ export function buildSceneRegions(
     regions.push({
       id: "gameplay-oneliner",
       label: "Oneliner เหนือหัว NPC",
+      fontSlot: "dialog",
       x: 720,
       y: 218,
       w: 630,
@@ -396,6 +401,7 @@ export function buildSceneRegions(
     regions.push({
       id: "gameplay-quest",
       label: "แถบเควสมุมขวาบน",
+      fontSlot: "title",
       x: 1580,
       y: 290,
       w: 310,
@@ -421,6 +427,7 @@ export function buildSceneRegions(
       {
         id: "bestiary-list",
         label: "รายชื่อสัตว์ประหลาด",
+        fontSlot: "title",
         x: 104,
         y: 245,
         w: 520,
@@ -441,6 +448,7 @@ export function buildSceneRegions(
       {
         id: "bestiary-title",
         label: "หัวข้อสัตว์ประหลาด (Bold)",
+        fontSlot: "title",
         x: 1286,
         y: 242,
         w: 540,
@@ -457,6 +465,7 @@ export function buildSceneRegions(
       {
         id: "bestiary-quote",
         label: "คำโปรยอ้างอิง (Italic)",
+        fontSlot: "title",
         x: 1288,
         y: 286,
         w: 535,
@@ -481,6 +490,7 @@ export function buildSceneRegions(
       {
         id: "bestiary-body",
         label: "เนื้อหาคำอธิบาย (Regular + Leading)",
+        fontSlot: "title",
         x: 1288,
         y: 452,
         w: 535,
@@ -512,6 +522,7 @@ export function buildSceneRegions(
       regions.push({
         id: "bestiary-en",
         label: "คำอธิบายภาษาอังกฤษ (ซับสองภาษา)",
+        fontSlot: "title",
         x: 1288,
         y: 795,
         w: 535,
@@ -541,6 +552,7 @@ export function buildSceneRegions(
       {
         id: "inv-tooltip-title",
         label: "ชื่อไอเทมใน Tooltip (Bold)",
+        fontSlot: "base",
         x: 454,
         y: 335,
         w: 435,
@@ -557,6 +569,7 @@ export function buildSceneRegions(
       {
         id: "inv-tooltip-category",
         label: "หมวดหมู่และจำนวนชาร์ต",
+        fontSlot: "base",
         x: 455,
         y: 368,
         w: 435,
@@ -573,6 +586,7 @@ export function buildSceneRegions(
       {
         id: "inv-tooltip-stats",
         label: "ค่าสถานะไอเทม",
+        fontSlot: "base",
         x: 455,
         y: 406,
         w: 435,
@@ -593,6 +607,7 @@ export function buildSceneRegions(
       {
         id: "inv-tooltip-body",
         label: "คำอธิบายผลและสีหมวดสกิล",
+        fontSlot: "base",
         x: 454,
         y: 508,
         w: 435,
@@ -622,6 +637,7 @@ export function buildSceneRegions(
       {
         id: "book-title",
         label: "หัวข้อจดหมาย / แผนที่",
+        fontSlot: "book",
         x: 630,
         y: 250,
         w: 640,
@@ -638,6 +654,7 @@ export function buildSceneRegions(
       {
         id: "book-body",
         label: "เนื้อความบนหน้าต่างหนังสือ",
+        fontSlot: "book",
         x: 633,
         y: 318,
         w: 635,
@@ -667,6 +684,7 @@ export function buildSceneRegions(
       {
         id: "book-footer",
         label: "ปุ่มปิดด้านล่าง",
+        fontSlot: "base",
         x: 840,
         y: 832,
         w: 240,
@@ -691,6 +709,7 @@ export function buildSceneRegions(
       {
         id: "menu-heading",
         label: "หัวข้อเมนูตัวเลือก",
+        fontSlot: "base",
         x: 200,
         y: 294,
         w: 266,
@@ -707,6 +726,7 @@ export function buildSceneRegions(
       {
         id: "menu-nav",
         label: "รายการเมนูหลักด้านซ้าย",
+        fontSlot: "base",
         x: 200,
         y: 372,
         w: 266,
@@ -734,6 +754,7 @@ export function buildSceneRegions(
       {
         id: "menu-options-labels",
         label: "ชื่อรายการตั้งค่า",
+        fontSlot: "base",
         x: 593,
         y: 193,
         w: 560,
@@ -758,6 +779,7 @@ export function buildSceneRegions(
       {
         id: "menu-options-values",
         label: "ค่าตัวเลือกด้านขวา",
+        fontSlot: "base",
         x: 1190,
         y: 193,
         w: 210,

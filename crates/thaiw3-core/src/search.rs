@@ -10,8 +10,8 @@ use crate::custom::{merged_overrides_for_search, Overrides};
 use crate::game_detect::identify;
 use crate::options::InstallOptions;
 use crate::progress::{noop, scaled, ProgressCallback};
-use crate::sheet::{get_translations_for_search, CellOrigin, SheetError, Translations};
-use crate::text_builder::{load_merged, thai_for};
+use crate::sheet::{get_translations_for_search, pending_rework_origin, CellOrigin, SheetError, Translations};
+use crate::text_builder::{is_unused_dev_id, load_merged, thai_for};
 
 #[derive(Debug, Error)]
 pub enum SearchError {
@@ -101,6 +101,7 @@ fn resolve_origin(
         return Some(orig.clone());
     }
     tr.and_then(|t| t.origin_for_id(sid))
+        .or_else(|| pending_rework_origin(sid))
 }
 
 impl SearchIndex {
@@ -150,6 +151,9 @@ impl SearchIndex {
         let mut override_rows = 0usize;
 
         for sid in ids {
+            if is_unused_dev_id(sid) {
+                continue;
+            }
             let en = english.get(&sid).cloned().unwrap_or_default();
             let keep_english = overrides.keep_english.contains(&sid);
             let has_override =
@@ -279,7 +283,8 @@ pub fn build_search_index(
     let p_tr = scaled(progress, 0.15, 0.75);
     let tr = get_translations_for_search(force_download, true, &p_tr)?;
     let p_ov = scaled(progress, 0.75, 0.95);
-    let overrides = merged_overrides_for_search(&opts.custom_sheets, force_download, &p_ov);
+    let mut overrides = merged_overrides_for_search(&opts.custom_sheets, force_download, &p_ov);
+    overrides.apply_rework_priority(&tr);
 
     progress(1.0, "พร้อมค้นหา");
     let _ = noop;
@@ -419,5 +424,36 @@ mod tests {
         assert!(!r40.is_translated);
         assert_eq!(r40.sheet_label.as_deref(), Some("v4"));
         assert_eq!(r40.cell_ref.as_deref(), Some("E210"));
+    }
+
+    #[test]
+    fn search_hides_unused_dev_ids_and_links_pending_rework_ids() {
+        let mut en = HashMap::new();
+        en.insert(412_838, "EXT. Dialogue with Sjusta.".to_string());
+        en.insert(1_451_430, "Add Character".to_string());
+        en.insert(1_486_815, "GRAPHICS ENGINEER".to_string());
+
+        let tr = Translations::default();
+        let overrides = Overrides::default();
+        let idx = SearchIndex::from_sources("G:\\W3".into(), &en, &tr, &overrides);
+
+        let all = idx.query("", SearchFilter::All, 0, 10);
+        assert_eq!(all.total_rows, 2);
+        assert_eq!(all.untranslated_rows, 2);
+        assert!(!all.rows.iter().any(|r| r.id == 412_838));
+
+        let ui = all.rows.iter().find(|r| r.id == 1_451_430).unwrap();
+        assert!(!ui.is_translated);
+        assert_eq!(ui.sheet_label.as_deref(), Some("UIHUD"));
+        assert_eq!(ui.cell_ref.as_deref(), Some("C3338"));
+        assert!(ui
+            .sheet_url
+            .as_deref()
+            .is_some_and(|u| u.contains("gid=446476058&range=C3338")));
+
+        let cr = all.rows.iter().find(|r| r.id == 1_486_815).unwrap();
+        assert!(!cr.is_translated);
+        assert_eq!(cr.sheet_label.as_deref(), Some("เครดิต"));
+        assert_eq!(cr.cell_ref.as_deref(), Some("C2037"));
     }
 }

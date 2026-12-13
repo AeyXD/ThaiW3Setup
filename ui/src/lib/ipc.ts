@@ -10,6 +10,7 @@ import type {
   CustomSheetConfig,
   FontAtlas,
   FontFamilyAtlas,
+  FontMixConfig,
   FontsMeta,
   GameInfo,
   InstallDecisions,
@@ -127,9 +128,13 @@ export async function listCompatMods(): Promise<CompatModDto[]> {
   return invoke<CompatModDto[]>("list_compat_mods");
 }
 
-export async function getCompatStatus(gamePath: string, font?: string): Promise<PatchStatusDto[]> {
+export async function getCompatStatus(
+  gamePath: string,
+  font?: string,
+  fontMix?: FontMixConfig,
+): Promise<PatchStatusDto[]> {
   if (!isTauriRuntime()) return mockIpc.getCompatStatus();
-  return invoke<PatchStatusDto[]>("get_compat_status", { gamePath, font });
+  return invoke<PatchStatusDto[]>("get_compat_status", { gamePath, font, fontMix });
 }
 
 export async function listCustomSheetsStats(sheets: CustomSheetConfig[]): Promise<SheetStats[]> {

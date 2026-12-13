@@ -195,11 +195,38 @@ pub fn default_sheets() -> Vec<CustomSheetConfig> {
     out
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FontMix {
+    pub base: String,
+    pub dialog: Option<String>,
+    pub title: Option<String>,
+    pub book: Option<String>,
+}
+
+impl FontMix {
+    pub fn single(base: &str) -> Self {
+        Self {
+            base: base.to_string(),
+            dialog: None,
+            title: None,
+            book: None,
+        }
+    }
+
+    pub fn is_mixed(&self) -> bool {
+        self.dialog.is_some() || self.title.is_some() || self.book.is_some()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InstallOptions {
     pub game_path: String,
     pub font: String,
+    pub mix_fonts: bool,
+    pub font_dialog: String,
+    pub font_title: String,
+    pub font_book: String,
     pub mode: String,
     pub thai_first: bool,
     pub color1: String,
@@ -241,6 +268,10 @@ impl Default for InstallOptions {
         Self {
             game_path: String::new(),
             font: "CSPraKas".into(),
+            mix_fonts: false,
+            font_dialog: String::new(),
+            font_title: String::new(),
+            font_book: String::new(),
             mode: MODE_THAI.into(),
             thai_first: true,
             color1: "#FFFFFF".into(),
@@ -281,6 +312,22 @@ fn is_valid_hex_color(c: &str) -> bool {
 }
 
 impl InstallOptions {
+    pub fn effective_font_mix(&self) -> FontMix {
+        let slot = |val: &str| -> Option<String> {
+            if self.mix_fonts && !val.is_empty() && val != self.font {
+                Some(val.to_string())
+            } else {
+                None
+            }
+        };
+        FontMix {
+            base: self.font.clone(),
+            dialog: slot(&self.font_dialog),
+            title: slot(&self.font_title),
+            book: slot(&self.font_book),
+        }
+    }
+
     pub fn validate(&self) -> Result<(), OptionsError> {
         if self.custom_sheets.iter().any(|s| s.sheet_id.is_empty()) {
             return Err(OptionsError::Validation("invalid custom sheet list".into()));
@@ -297,6 +344,11 @@ impl InstallOptions {
                 "unknown font {}",
                 self.font
             )));
+        }
+        for f in [&self.font_dialog, &self.font_title, &self.font_book] {
+            if !f.is_empty() && !FONTS.iter().any(|(k, _)| *k == f.as_str()) {
+                return Err(OptionsError::Validation(format!("unknown font {f}")));
+            }
         }
         if self.mode != MODE_THAI && self.mode != MODE_DOUBLE {
             return Err(OptionsError::Validation(format!(

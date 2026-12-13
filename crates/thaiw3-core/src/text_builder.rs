@@ -20,6 +20,27 @@ pub const LANGUAGE_NAME_ID: u32 = 1_084_967;
 pub const THAI_LABEL: &str = "ไทย (Thai)";
 pub const NBSP: char = '\u{00a0}';
 
+/// Cutscene / voice-actor stage directions present in `en.w3strings` that are never
+/// displayed in-game (0 voiced lines in `enpc.w3speech`, 0 string keys, left as `[EN]`/`[PL]`
+/// in CDPR's official localizations). Excluded from UI search and coverage totals.
+pub const UNUSED_DEV_IDS: &[u32] = &[
+    412_838, 415_578, 475_210, 476_697, 476_698, 476_715, 476_716, 476_722, 476_757, 482_340,
+    572_910, 572_936, 576_335, 576_338, 576_815, 589_896,
+    1_038_706, 1_038_748, 1_043_187, 1_057_772, 1_057_777, 1_058_719, 1_061_659,
+    1_095_742, 1_095_743, 1_095_761, 1_096_271, 1_096_349, 1_096_352, 1_096_376, 1_096_379,
+    1_096_452, 1_096_561, 1_096_564, 1_096_567, 1_096_578, 1_096_631, 1_096_634,
+    1_128_804, 1_128_807, 1_128_810, 1_128_813, 1_128_816,
+    1_128_828, 1_128_831, 1_128_834, 1_128_837, 1_128_840, 1_128_843, 1_128_846, 1_128_849,
+    1_128_943, 1_128_946, 1_128_949, 1_128_952, 1_128_955, 1_128_958, 1_128_961, 1_128_964,
+    1_128_967, 1_128_970,
+    1_134_704, 1_156_337, 1_156_340, 1_156_341, 1_176_846, 1_179_831, 1_179_833, 1_179_842,
+    1_180_269, 1_180_272, 1_189_256, 1_189_265, 1_189_270, 1_193_921, 1_193_930, 1_205_121,
+];
+
+pub fn is_unused_dev_id(sid: u32) -> bool {
+    UNUSED_DEV_IDS.binary_search(&sid).is_ok()
+}
+
 #[derive(Debug, Error)]
 pub enum TextBuilderError {
     #[error("{0}")]
@@ -295,7 +316,9 @@ pub fn untranslated(
         .strings
         .iter()
         .filter(|(&sid, text)| {
-            !text.trim().is_empty() && thai_for(sid, text, thai, by_text, overrides).is_none()
+            !is_unused_dev_id(sid)
+                && !text.trim().is_empty()
+                && thai_for(sid, text, thai, by_text, overrides).is_none()
         })
         .map(|(&sid, text)| (sid, text.clone()))
         .collect();
@@ -315,13 +338,19 @@ pub fn coverage(
         .strings
         .iter()
         .filter(|(&sid, text)| {
-            overrides.counted(sid, thai_for(sid, text, thai, by_text, overrides).is_some())
+            !is_unused_dev_id(sid)
+                && !text.trim().is_empty()
+                && overrides.counted(sid, thai_for(sid, text, thai, by_text, overrides).is_some())
         })
         .count();
     let total = english
         .strings
-        .keys()
-        .filter(|sid| !overrides.excluded.contains(sid))
+        .iter()
+        .filter(|(&sid, text)| {
+            !is_unused_dev_id(sid)
+                && !text.trim().is_empty()
+                && !overrides.excluded.contains(&sid)
+        })
         .count();
     Ok((translated, total))
 }
@@ -406,8 +435,10 @@ pub fn build_texts(
                 .map(String::as_str)
                 .unwrap_or("");
             let th = thai_for(sid, en_text, thai, by_text, overrides);
-            let is_translated =
-                english.strings.contains_key(&sid) && overrides.counted(sid, th.is_some());
+            let is_translated = english.strings.contains_key(&sid)
+                && !is_unused_dev_id(sid)
+                && !en_text.trim().is_empty()
+                && overrides.counted(sid, th.is_some());
             let final_text = if let Some(th_raw) = th {
                 let repaired = repair_tags(th_raw, en_text);
                 let combined = if double
@@ -457,8 +488,12 @@ pub fn build_texts(
 
     let total = english
         .strings
-        .keys()
-        .filter(|sid| !overrides.excluded.contains(sid))
+        .iter()
+        .filter(|(&sid, text)| {
+            !is_unused_dev_id(sid)
+                && !text.trim().is_empty()
+                && !overrides.excluded.contains(&sid)
+        })
         .count();
     Ok(TextResult {
         files,
@@ -503,5 +538,15 @@ mod tests {
         );
         assert_eq!(guard_trailing_mark("เกรอลท์"), "เกรอลท์\u{00a0}");
         assert_eq!(guard_trailing_mark("เกรอลท"), "เกรอลท");
+    }
+
+    #[test]
+    fn unused_dev_ids_list_is_sorted_and_matches_expected_entries() {
+        assert_eq!(UNUSED_DEV_IDS.len(), 77);
+        assert!(UNUSED_DEV_IDS.windows(2).all(|w| w[0] < w[1]));
+        assert!(is_unused_dev_id(412_838));
+        assert!(is_unused_dev_id(1_205_121));
+        assert!(!is_unused_dev_id(1_451_430));
+        assert!(!is_unused_dev_id(1_000_008));
     }
 }

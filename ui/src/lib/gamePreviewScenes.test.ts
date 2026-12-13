@@ -113,4 +113,20 @@ describe("gamePreviewScenes", () => {
     expect(json.scene).toBe("book");
     expect(json.regions.find((r: { id: string }) => r.id === "book-title").fontSize).toBe(24);
   });
+
+  it("assigns expected fontSlot values across all 6 scenes", async () => {
+    const base = await mockIpc.loadOptions();
+    const byId = (scene: Parameters<typeof buildSceneRegions>[0], id: string) =>
+      buildSceneRegions(scene, base).find((r) => r.id === id)?.fontSlot;
+
+    expect(byId("dialog", "dialog-sub")).toBe("dialog");
+    expect(byId("dialog", "dialog-choices")).toBe("dialog");
+    expect(byId("gameplay", "gameplay-sub")).toBe("dialog");
+    expect(byId("gameplay", "gameplay-quest")).toBe("title");
+    expect(byId("bestiary", "bestiary-title")).toBe("title");
+    expect(byId("inventory", "inv-tooltip-title")).toBe("base");
+    expect(byId("book", "book-body")).toBe("book");
+    expect(byId("book", "book-footer")).toBe("base");
+    expect(byId("menu", "menu-nav")).toBe("base");
+  });
 });

@@ -1,6 +1,6 @@
 //! Readable description text in the journal, glossary, letter and notice board panels.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::Path;
 
@@ -11,7 +11,9 @@ use thiserror::Error;
 use crate::abc_patch::{constant_sets, DO_ABC};
 use crate::bundle::{iter_bundle, BundleFile};
 use crate::logo::{fix_crcs, read_cr2w, GUI_BUNDLE};
+use crate::options::FontMix;
 use crate::progress::ProgressCallback;
+use crate::swf_font::{FACE_BOOK, FACE_DIALOG, FACE_TITLE};
 
 pub const PANELS: &[&str] = &[
     "gameplay\\gui_new\\swf\\glossary\\",
@@ -37,6 +39,9 @@ pub const STARTUP_PANELS: &[&str] = &[
 
 pub const DEFINE_EDIT_TEXT: u16 = 37;
 pub const DEFINE_SPRITE: u16 = 39;
+const PLACE_OBJECT2: u16 = 26;
+const PLACE_OBJECT3: u16 = 70;
+const SYMBOL_CLASS: u16 = 76;
 pub const ALIGN_LEFT: u8 = 0;
 pub const ALIGN_JUSTIFY: u8 = 3;
 pub const TWIPS: i32 = 20;
@@ -49,6 +54,47 @@ pub const TOOLTIP_PANELS: &[&str] = &[
     "gameplay\\gui_new\\swf\\character\\panel_character.redswf",
 ];
 pub const TOOLTIP_MIN_HEIGHT: i32 = 40 * TWIPS;
+
+pub const DIALOG_STARTUP_PANELS: &[&str] = &[
+    "gameplay\\gui_new\\swf\\hud\\hud_dialog.redswf",
+    "gameplay\\gui_new\\swf\\hud\\hud_subtitles.redswf",
+    "gameplay\\gui_new\\swf\\hud\\hud_oneliners.redswf",
+];
+pub const DIALOG_GUI_PANELS: &[&str] = &[
+    "gameplay\\gui_new\\swf\\witcher3\\hud_subtitles.redswf",
+];
+
+pub const TITLE_STARTUP_PANELS: &[&str] = &[
+    "gameplay\\gui_new\\swf\\hud\\hud_quests.redswf",
+    "gameplay\\gui_new\\swf\\hud\\hud_journalupdate.redswf",
+    "gameplay\\gui_new\\swf\\hud\\hud_questfeed.redswf",
+    "gameplay\\gui_new\\swf\\hud\\hud_enemyfocus.redswf",
+    "gameplay\\gui_new\\swf\\hud\\hud_bossfocus.redswf",
+    "gameplay\\gui_new\\swf\\hud\\hud_minimap2.redswf",
+];
+pub const TITLE_GUI_PANELS: &[&str] = &[
+    "gameplay\\gui_new\\swf\\worldmap\\panel_worldmap.redswf",
+    "gameplay\\gui_new\\swf\\journal\\panel_journal_quests.redswf",
+    "gameplay\\gui_new\\swf\\glossary\\panel_glossary_encyclopedia.redswf",
+    "gameplay\\gui_new\\swf\\glossary\\panel_glossary_bestiary.redswf",
+];
+
+pub const BOOK_STARTUP_PANELS: &[&str] = &[
+    "gameplay\\gui_new\\swf\\hud\\hud_areainfo.redswf",
+    "gameplay\\gui_new\\swf\\hud\\hud_timelapse.redswf",
+];
+pub const BOOK_GUI_PANELS: &[&str] = &[
+    "gameplay\\gui_new\\swf\\glossary\\panel_glossary_books.redswf",
+    "gameplay\\gui_new\\swf\\noticeboard\\panel_noticeboard.redswf",
+    "gameplay\\gui_new\\swf\\infopopup\\panel_infopopup.redswf",
+    "gameplay\\gui_new\\swf\\poster\\panel_poster.redswf",
+];
+
+pub const OVERLAY_PANEL: &str = "gameplay\\gui_new\\swf\\overlay\\panel_overlay.redswf";
+pub const BOOK_POPUP_SYMBOL: &str = "BookPopupRef";
+
+const NORMAL_FONT_CLASS: &[u8] = b"$NormalFont";
+const ABC_NORMAL_FONT: &[u8] = b"\x0b$NormalFont";
 
 #[derive(Debug, Error)]
 pub enum LayoutError {
@@ -223,6 +269,160 @@ fn restyle(body: &mut [u8], tooltips: bool) -> Vec<TextField> {
     changed
 }
 
+/// Collect all `DefineEditText` character IDs reachable from a `SymbolClass` export name.
+fn symbol_edit_text_ids(body: &[u8], symbol_name: &str) -> HashSet<u16> {
+    let mut top_spans = Vec::new();
+    let mut p = rect_len(body, 0) + 4;
+    while p + 2 <= body.len() {
+        let code_len = u16::from_le_bytes([body[p], body[p + 1]]);
+        p += 2;
+        let code = code_len >> 6;
+        let mut ln = (code_len & 0x3F) as usize;
+        if ln == 0x3F {
+            if p + 4 > body.len() {
+                break;
+            }
+            ln = u32::from_le_bytes([body[p], body[p + 1], body[p + 2], body[p + 3]]) as usize;
+            p += 4;
+        }
+        if p + ln > body.len() {
+            break;
+        }
+        top_spans.push((code, p, ln));
+        p += ln;
+        if code == 0 {
+            break;
+        }
+    }
+
+    let mut roots = Vec::new();
+    let mut sprites: HashMap<u16, Vec<u16>> = HashMap::new();
+    let mut all_edits = HashSet::new();
+
+    for (code, start, ln) in top_spans {
+        let end = start + ln;
+        match code {
+            SYMBOL_CLASS if ln >= 2 => {
+                let count = u16::from_le_bytes([body[start], body[start + 1]]) as usize;
+                let mut q = start + 2;
+                for _ in 0..count {
+                    if q + 2 > end {
+                        break;
+                    }
+                    let cid = u16::from_le_bytes([body[q], body[q + 1]]);
+                    q += 2;
+                    let Some(nul) = body[q..end].iter().position(|&b| b == 0) else {
+                        break;
+                    };
+                    if &body[q..q + nul] == symbol_name.as_bytes() {
+                        roots.push(cid);
+                    }
+                    q += nul + 1;
+                }
+            }
+            DEFINE_SPRITE if ln >= 4 => {
+                let sid = u16::from_le_bytes([body[start], body[start + 1]]);
+                let mut sub_spans = Vec::new();
+                tag_spans(body, start + 4, end, &mut sub_spans);
+                let mut children = Vec::new();
+                for (t2, s2, l2) in sub_spans {
+                    if t2 == PLACE_OBJECT2 && l2 >= 5 && (body[s2] & 0x02) != 0 {
+                        children.push(u16::from_le_bytes([body[s2 + 3], body[s2 + 4]]));
+                    } else if t2 == PLACE_OBJECT3 && l2 >= 6 && (body[s2] & 0x02) != 0 {
+                        children.push(u16::from_le_bytes([body[s2 + 4], body[s2 + 5]]));
+                    }
+                }
+                sprites.insert(sid, children);
+            }
+            DEFINE_EDIT_TEXT if ln >= 2 => {
+                all_edits.insert(u16::from_le_bytes([body[start], body[start + 1]]));
+            }
+            _ => {}
+        }
+    }
+
+    let mut visited = HashSet::new();
+    let mut result = HashSet::new();
+    while let Some(cur) = roots.pop() {
+        if !visited.insert(cur) {
+            continue;
+        }
+        if all_edits.contains(&cur) {
+            result.insert(cur);
+        }
+        if let Some(children) = sprites.get(&cur) {
+            roots.extend(children.iter().copied());
+        }
+    }
+    result
+}
+
+/// Replace `FontClass` `"$NormalFont"` in `DefineEditText` tags (including non-layout fields).
+pub fn rewrite_font_class(
+    body: &mut [u8],
+    new_face: &str,
+    only_ids: Option<&HashSet<u16>>,
+) -> usize {
+    if new_face.len() != NORMAL_FONT_CLASS.len() {
+        return 0;
+    }
+    let mut spans = Vec::new();
+    tag_spans(body, rect_len(body, 0) + 4, body.len(), &mut spans);
+    let mut count = 0usize;
+
+    for (code, start, ln) in spans {
+        let end = start + ln;
+        if code == DO_ABC && only_ids.is_none() {
+            let mut pos = start;
+            while pos + ABC_NORMAL_FONT.len() <= end {
+                if let Some(rel) = body[pos..end]
+                    .windows(ABC_NORMAL_FONT.len())
+                    .position(|w| w == ABC_NORMAL_FONT)
+                {
+                    let idx = pos + rel;
+                    body[idx + 1..idx + 1 + NORMAL_FONT_CLASS.len()]
+                        .copy_from_slice(new_face.as_bytes());
+                    count += 1;
+                    pos = idx + ABC_NORMAL_FONT.len();
+                } else {
+                    break;
+                }
+            }
+            continue;
+        }
+        if code != DEFINE_EDIT_TEXT {
+            continue;
+        }
+        if start + 2 > end {
+            continue;
+        }
+        let eid = u16::from_le_bytes([body[start], body[start + 1]]);
+        if only_ids.is_some_and(|set| !set.contains(&eid)) {
+            continue;
+        }
+        let rlen = rect_len(body, start + 2);
+        let mut p = start + 2 + rlen;
+        if p + 2 > end {
+            continue;
+        }
+        let f1 = body[p];
+        let f2 = body[p + 1];
+        p += 2;
+        if (f1 & 0x01) != 0 {
+            p += 2;
+        }
+        if (f2 & 0x80) != 0 && p < end {
+            if let Some(nul) = body[p..end].iter().position(|&b| b == 0) {
+                if &body[p..p + nul] == NORMAL_FONT_CLASS {
+                    body[p..p + NORMAL_FONT_CLASS.len()].copy_from_slice(new_face.as_bytes());
+                    count += 1;
+                }
+            }
+        }
+    }
+    count
+}
+
 fn decompress_zlib_with_consumed(src: &[u8]) -> Result<(Vec<u8>, usize), LayoutError> {
     let mut dec = Decompress::new(true);
     let mut out = Vec::with_capacity(src.len() * 3);
@@ -277,6 +477,17 @@ pub fn restyle_panel(
     texts: Option<&dyn Fn(&[u8]) -> Option<Vec<u8>>>,
     layout: bool,
 ) -> Result<Option<Vec<u8>>, LayoutError> {
+    restyle_panel_with_font(data, rows, tooltips, texts, layout, None)
+}
+
+pub fn restyle_panel_with_font(
+    data: &[u8],
+    rows: bool,
+    tooltips: bool,
+    texts: Option<&dyn Fn(&[u8]) -> Option<Vec<u8>>>,
+    layout: bool,
+    font_face: Option<(&str, Option<&str>)>,
+) -> Result<Option<Vec<u8>>, LayoutError> {
     let cr2w = read_cr2w(data)?;
     let resource = cr2w
         .exports
@@ -300,13 +511,28 @@ pub fn restyle_panel(
     }
     let fields = if layout { restyle(&mut body, tooltips) } else { Vec::new() };
     let spaced = if rows && layout { space_rows(&mut body)? } else { 0 };
-    if fields.is_empty() && spaced == 0 && !rewritten {
+    let font_rewritten = font_face
+        .map(|(face, symbol_scope)| {
+            if let Some(sym) = symbol_scope {
+                let ids = symbol_edit_text_ids(&body, sym);
+                rewrite_font_class(&mut body, face, Some(&ids))
+            } else {
+                rewrite_font_class(&mut body, face, None)
+            }
+        })
+        .unwrap_or(0);
+    if fields.is_empty() && spaced == 0 && !rewritten && font_rewritten == 0 {
         return Ok(None);
     }
 
     let mut stream = compress_fitting(&body, stream_len)?;
     if stream.len() > stream_len {
-        for f in &fields {
+        let fallback_fields = if fields.is_empty() {
+            text_fields(&body)
+        } else {
+            fields
+        };
+        for f in &fallback_fields {
             for b in &mut body[f.text..f.text + f.text_len] {
                 *b = b' ';
             }
@@ -332,25 +558,59 @@ pub fn restyle_panel(
     Ok(Some(out))
 }
 
+pub fn mix_face_for_panel(path: &str, mix: &FontMix) -> Option<(&'static str, Option<&'static str>)> {
+    if mix.dialog.is_some()
+        && (DIALOG_STARTUP_PANELS.contains(&path) || DIALOG_GUI_PANELS.contains(&path))
+    {
+        return Some((FACE_DIALOG, None));
+    }
+    if mix.title.is_some()
+        && (TITLE_STARTUP_PANELS.contains(&path) || TITLE_GUI_PANELS.contains(&path))
+    {
+        return Some((FACE_TITLE, None));
+    }
+    if mix.book.is_some() {
+        if path == OVERLAY_PANEL {
+            return Some((FACE_BOOK, Some(BOOK_POPUP_SYMBOL)));
+        }
+        if BOOK_STARTUP_PANELS.contains(&path) || BOOK_GUI_PANELS.contains(&path) {
+            return Some((FACE_BOOK, None));
+        }
+    }
+    None
+}
+
 pub fn panel_files(
     content0: &Path,
     progress: ProgressCallback<'_>,
 ) -> Result<Vec<BundleFile>, LayoutError> {
+    panel_files_with_mix(content0, &FontMix::single(""), progress)
+}
+
+pub fn panel_files_with_mix(
+    content0: &Path,
+    mix: &FontMix,
+    progress: ProgressCallback<'_>,
+) -> Result<Vec<BundleFile>, LayoutError> {
     let mut found = iter_bundle(&content0.join("bundles").join(GUI_BUNDLE), |n, _| {
-        PANELS.iter().any(|p| n.starts_with(p)) && n.ends_with(".redswf")
+        n.ends_with(".redswf")
+            && (PANELS.iter().any(|p| n.starts_with(p)) || mix_face_for_panel(n, mix).is_some())
     })?;
     found.extend(iter_bundle(
         &content0.join("bundles").join(STARTUP_BUNDLE),
-        |n, _| STARTUP_PANELS.contains(&n),
+        |n, _| STARTUP_PANELS.contains(&n) || mix_face_for_panel(n, mix).is_some(),
     )?);
 
     let mut files = Vec::new();
     for f in found {
         let name = f.path.rsplit('\\').next().unwrap_or(&f.path);
         progress(0.0, &format!("จัดรูปแบบข้อความ {name}..."));
+        let do_layout =
+            PANELS.iter().any(|p| f.path.starts_with(p)) || STARTUP_PANELS.contains(&f.path.as_str());
         let rows = ROW_PANELS.contains(&f.path.as_str());
         let tooltips = TOOLTIP_PANELS.contains(&f.path.as_str());
-        match restyle_panel(&f.data, rows, tooltips, None, true) {
+        let font_face = mix_face_for_panel(&f.path, mix);
+        match restyle_panel_with_font(&f.data, rows, tooltips, None, do_layout, font_face) {
             Ok(Some(data)) => files.push(BundleFile { path: f.path, data }),
             Ok(None) => {}
             Err(err) => {
@@ -470,5 +730,90 @@ mod tests {
             }
         }
         assert!(found_row_padding);
+    }
+
+    #[test]
+    fn real_game_panel_files_with_mix_rewrites_font_classes() {
+        let content0 = Path::new(r"C:\Program Files (x86)\Steam\steamapps\common\The Witcher 3\content\content0");
+        if !content0.join("bundles").join(GUI_BUNDLE).is_file() {
+            return;
+        }
+
+        let mix = FontMix {
+            base: "CSPraKas".into(),
+            dialog: Some("Prompt".into()),
+            title: Some("Mahaniyom".into()),
+            book: Some("Srisakdi".into()),
+        };
+
+        let files = panel_files_with_mix(content0, &mix, &crate::progress::noop).unwrap();
+        let mut seen = HashSet::new();
+        for f in &files {
+            assert!(seen.insert(f.path.clone()), "duplicate panel {}", f.path);
+            if let Some((expected_face, symbol_scope)) = mix_face_for_panel(&f.path, &mix) {
+                let body = swf(&f.data);
+                let mut spans = Vec::new();
+                tag_spans(&body, rect_len(&body, 0) + 4, body.len(), &mut spans);
+                let mut found_face = 0usize;
+                let mut kept_normal = 0usize;
+                for (code, start, ln) in spans {
+                    if code != DEFINE_EDIT_TEXT {
+                        continue;
+                    }
+                    let end = start + ln;
+                    let mut p = start + 2 + rect_len(&body, start + 2);
+                    let f1 = body[p];
+                    let f2 = body[p + 1];
+                    p += 2;
+                    if (f1 & 0x01) != 0 {
+                        p += 2;
+                    }
+                    if (f2 & 0x80) != 0 && p < end {
+                        let nul = body[p..end].iter().position(|&b| b == 0).unwrap();
+                        let fc = &body[p..p + nul];
+                        if symbol_scope.is_none() {
+                            assert_ne!(fc, NORMAL_FONT_CLASS, "unreplaced $NormalFont in {}", f.path);
+                        } else if fc == NORMAL_FONT_CLASS {
+                            kept_normal += 1;
+                        }
+                        if fc == expected_face.as_bytes() {
+                            found_face += 1;
+                        }
+                    }
+                }
+                if symbol_scope.is_some() {
+                    assert!(found_face >= 3, "expected >=3 {expected_face} fields in {}", f.path);
+                    assert!(kept_normal > 0, "expected unrelated popups to keep $NormalFont in {}", f.path);
+                } else {
+                    assert!(found_face > 0, "expected {expected_face} in {}", f.path);
+                    if f.path.ends_with("hud_areainfo.redswf") || f.path.ends_with("hud_timelapse.redswf") {
+                        assert!(
+                            !body.windows(ABC_NORMAL_FONT.len()).any(|w| w == ABC_NORMAL_FONT),
+                            "expected DoABC $NormalFont replaced in {}",
+                            f.path
+                        );
+                        assert!(
+                            body.windows(12).any(|w| w == b"\x0bThai_BooksF"),
+                            "expected DoABC Thai_BooksF in {}",
+                            f.path
+                        );
+                    }
+                }
+            }
+        }
+
+        for required in [
+            "gameplay\\gui_new\\swf\\hud\\hud_dialog.redswf",
+            "gameplay\\gui_new\\swf\\hud\\hud_areainfo.redswf",
+            "gameplay\\gui_new\\swf\\hud\\hud_timelapse.redswf",
+            "gameplay\\gui_new\\swf\\hud\\hud_quests.redswf",
+            "gameplay\\gui_new\\swf\\worldmap\\panel_worldmap.redswf",
+            "gameplay\\gui_new\\swf\\glossary\\panel_glossary_books.redswf",
+            "gameplay\\gui_new\\swf\\noticeboard\\panel_noticeboard.redswf",
+            "gameplay\\gui_new\\swf\\infopopup\\panel_infopopup.redswf",
+            OVERLAY_PANEL,
+        ] {
+            assert!(seen.contains(required), "missing mixed panel {required}");
+        }
     }
 }

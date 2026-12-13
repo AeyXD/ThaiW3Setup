@@ -26,7 +26,7 @@ use thaiw3_core::installer::{
 use thaiw3_core::options::{
     delete_profile as core_delete_profile, load_options as core_load_options,
     load_profiles as core_load_profiles, save_options as core_save_options, upsert_profile,
-    CustomSheetConfig, InstallOptions, SettingsProfile, FONTS, LAYOUT_BGS,
+    CustomSheetConfig, FontMix, InstallOptions, SettingsProfile, FONTS, LAYOUT_BGS,
 };
 use thaiw3_core::osutil::{open_folder as core_open_folder, MACOS};
 use thaiw3_core::progress::noop;
@@ -565,10 +565,12 @@ pub fn list_compat_mods() -> Vec<CompatModDto> {
 pub async fn get_compat_status(
     game_path: String,
     font: Option<String>,
+    font_mix: Option<FontMix>,
 ) -> Result<Vec<PatchStatusDto>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let game = identify(Path::new(&game_path), "");
-        thaiw3_core::installer::compat_status(&game, font.as_deref())
+        let effective = font_mix.or_else(|| font.as_deref().map(FontMix::single));
+        thaiw3_core::installer::compat_status(&game, effective.as_ref())
             .into_iter()
             .map(PatchStatusDto::from)
             .collect()

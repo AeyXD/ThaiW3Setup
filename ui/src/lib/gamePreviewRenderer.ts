@@ -2,6 +2,7 @@ import { REF_H, REF_W } from "./hudMath";
 import type {
   FontAtlas,
   FontFamilyAtlas,
+  FontSlot,
   FontWeightKind,
   PreviewRegionBox,
   PreviewSceneId,
@@ -393,6 +394,7 @@ function renderSceneLayer(
   regions: PreviewRegionBox[],
   family: FontFamilyAtlas | null | undefined,
   cleanImage: HTMLImageElement | null,
+  families?: Partial<Record<FontSlot, FontFamilyAtlas | null>>,
 ): void {
   if (cleanImage && cleanImage.complete && cleanImage.naturalWidth > 0) {
     ctx.drawImage(cleanImage, 0, 0, REF_W, REF_H);
@@ -401,6 +403,7 @@ function renderSceneLayer(
   }
 
   for (const box of regions) {
+    const boxFamily = families?.[box.fontSlot ?? "base"] ?? families?.base ?? family;
     if (box.backgroundPill) {
       ctx.save();
       ctx.fillStyle = "rgba(10, 10, 12, 0.52)";
@@ -414,7 +417,7 @@ function renderSceneLayer(
     for (const para of box.lines) {
       const subLines = wrapParagraphSpans(
         ctx,
-        family,
+        boxFamily,
         para,
         box.w - 8,
         box.fontSize,
@@ -431,7 +434,7 @@ function renderSceneLayer(
       const lineFontSize = line[0]?.fontSize ?? box.fontSize;
       let lineWidth = 0;
       for (const seg of line) {
-        const atlas = resolveWeightAtlas(family, seg.weight);
+        const atlas = resolveWeightAtlas(boxFamily, seg.weight);
         lineWidth += measureAtlasWidth(ctx, atlas, seg.text, seg.fontSize, seg.weight);
       }
 
@@ -446,7 +449,7 @@ function renderSceneLayer(
         startX = box.x + box.w - drawW - 2;
       }
 
-      drawSpanRun(ctx, family, line, startX, baselineY, fitScale, box.stroke);
+      drawSpanRun(ctx, boxFamily, line, startX, baselineY, fitScale, box.stroke);
       baselineY += lineFontSize + box.leading;
     }
   }
@@ -456,6 +459,7 @@ export interface PreviewRenderParams {
   sceneId: PreviewSceneId;
   regions: PreviewRegionBox[];
   familyA: FontFamilyAtlas | null | undefined;
+  familiesA?: Partial<Record<FontSlot, FontFamilyAtlas | null>>;
   familyB?: FontFamilyAtlas | null;
   labelA?: string;
   labelB?: string;
@@ -505,11 +509,14 @@ export function renderInGamePreview(
   ctx.fillStyle = "#09090b";
   ctx.fillRect(0, 0, vw, vh);
 
-  const drawWorld = (fam: FontFamilyAtlas | null | undefined) => {
+  const drawWorld = (
+    fam: FontFamilyAtlas | null | undefined,
+    fams?: Partial<Record<FontSlot, FontFamilyAtlas | null>>,
+  ) => {
     ctx.save();
     ctx.translate(cam.offsetX, cam.offsetY);
     ctx.scale(cam.scale, cam.scale);
-    renderSceneLayer(ctx, params.sceneId, params.regions, fam, params.cleanImage);
+    renderSceneLayer(ctx, params.sceneId, params.regions, fam, params.cleanImage, fams);
     ctx.restore();
   };
 
@@ -520,7 +527,7 @@ export function renderInGamePreview(
     ctx.beginPath();
     ctx.rect(0, 0, splitX, vh);
     ctx.clip();
-    drawWorld(params.familyA);
+    drawWorld(params.familyA, params.familiesA);
     ctx.restore();
 
     ctx.save();
@@ -561,7 +568,7 @@ export function renderInGamePreview(
     if (params.labelB) drawSideBadge(`B: ${params.labelB}`, splitX, false);
     ctx.restore();
   } else {
-    drawWorld(params.familyA);
+    drawWorld(params.familyA, params.familiesA);
   }
 
   // Dev Calibration overlay (onion-skin ref image + region boxes)

@@ -25,6 +25,7 @@ import {
   type PopoverMenuItem,
 } from "../design/primitives";
 import { renderSubtitlePreview } from "../lib/fontCanvas";
+import { formatFontSummary } from "../lib/fontMix";
 import { countEnabledNameTabs, isHudCustomized } from "../lib/optionsDiff";
 import type {
   FontAtlas,
@@ -202,8 +203,9 @@ export function InstallScreen({
     conflictItems.push(`พบไฟล์ที่ถูกแก้ไขภายหลัง ${status.modified.length} ไฟล์ (ควรกดอัปเดตการติดตั้ง)`);
   }
 
-  const activeFontLabel =
-    fontsMeta?.fonts.find((f) => f.key === options.font)?.label ?? options.font;
+  const fontLabelFor = (key: string) =>
+    fontsMeta?.fonts.find((f) => f.key === key)?.label ?? key;
+  const activeFontLabel = formatFontSummary(options, fontLabelFor);
   const nameCounts = countEnabledNameTabs(options);
   const isXboxStore = Boolean(currentGame.store?.toLowerCase().includes("xbox"));
 

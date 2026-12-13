@@ -23,6 +23,13 @@ import {
 import type { Tone } from "../design/primitives";
 import { computeCameraTransform, renderInGamePreview, type ZoomMode } from "../lib/gamePreviewRenderer";
 import {
+  effectiveFontForSlot,
+  FONT_SLOT_META,
+  formatFontSummary,
+  isFontMixActive,
+  uniqueActiveFonts,
+} from "../lib/fontMix";
+import {
   applyCalibrationOverride,
   buildSceneRegions,
   PREVIEW_SCENE_LIST,
@@ -34,6 +41,7 @@ import { isHudCustomized } from "../lib/optionsDiff";
 import type {
   CalibrationBoxOverride,
   FontFamilyAtlas,
+  FontSlot,
   FontsMeta,
   InstallOptions,
   NavTab,
@@ -167,7 +175,23 @@ export function InGamePreviewScreen({
     }
   }, [regions, selectedCalBoxId]);
 
+  const activeFontsKey = uniqueActiveFonts(options).join("|");
+  useEffect(() => {
+    for (const k of activeFontsKey.split("|")) {
+      if (k) void ensureFontFamily(k);
+    }
+  }, [activeFontsKey, ensureFontFamily]);
+
   const familyA = fontFamilies[options.font] ?? null;
+  const familiesA = useMemo<Record<FontSlot, FontFamilyAtlas | null>>(
+    () => ({
+      base: fontFamilies[effectiveFontForSlot(options, "base")] ?? null,
+      dialog: fontFamilies[effectiveFontForSlot(options, "dialog")] ?? null,
+      title: fontFamilies[effectiveFontForSlot(options, "title")] ?? null,
+      book: fontFamilies[effectiveFontForSlot(options, "book")] ?? null,
+    }),
+    [fontFamilies, options],
+  );
   const familyB = compareEnabled ? (fontFamilies[compareFontB] ?? null) : null;
 
   const cleanImg = activeAsset?.cleanDataUrl
@@ -185,8 +209,11 @@ export function InGamePreviewScreen({
         sceneId,
         regions,
         familyA,
+        familiesA,
         familyB,
-        labelA: fontLabelFor(options.font),
+        labelA: isFontMixActive(options)
+          ? formatFontSummary(options, fontLabelFor)
+          : fontLabelFor(options.font),
         labelB: fontLabelFor(compareFontB),
         compareEnabled,
         splitRatio,
@@ -222,8 +249,9 @@ export function InGamePreviewScreen({
     sceneId,
     regions,
     familyA,
+    familiesA,
     familyB,
-    options.font,
+    options,
     compareFontB,
     compareEnabled,
     splitRatio,
@@ -413,8 +441,12 @@ export function InGamePreviewScreen({
 
   const hudCustomized = isHudCustomized(options);
   const styleEnabled = options.subtitle_style;
-  const hasRealGlyphs = Boolean(familyA && Object.keys(familyA.regular.glyphs).length > 0);
+  const activeSlotFamilies = Object.values(familiesA).filter(Boolean) as FontFamilyAtlas[];
+  const hasRealGlyphs =
+    Boolean(familyA && Object.keys(familyA.regular.glyphs).length > 0) ||
+    activeSlotFamilies.some((f) => Object.keys(f.regular.glyphs).length > 0);
   const hasBoldItalic = Boolean(familyA?.bold && familyA?.italic);
+  const baseFontLabel = fontLabelFor(options.font);
 
   return (
     <div
@@ -665,7 +697,7 @@ export function InGamePreviewScreen({
             <Panel title="ปรับค่าจำลองสด ๆ" subtitle="ทุกค่าเชื่อมกับหน้าซับและฟอนต์ทันที">
               <div className="space-y-3.5">
                 <Select
-                  label="ฟอนต์ภาษาไทย"
+                  label={options.mix_fonts ? "ฟอนต์หลัก (UI ทั่วไป)" : "ฟอนต์ภาษาไทย"}
                   value={options.font}
                   disabled={busy}
                   onChange={(e) => onUpdateOptions({ font: e.target.value })}
@@ -676,6 +708,34 @@ export function InGamePreviewScreen({
                     </option>
                   ))}
                 </Select>
+
+                <Switch
+                  checked={options.mix_fonts}
+                  disabled={busy}
+                  onChange={(v) => onUpdateOptions({ mix_fonts: v })}
+                  label="ผสมฟอนต์แยกส่วน"
+                />
+
+                <Collapsible open={options.mix_fonts}>
+                  <div className="space-y-2.5 rounded-[var(--radius-control)] border border-[var(--border-subtle)] bg-[var(--surface-sunken)] p-2.5">
+                    {FONT_SLOT_META.map((slot) => (
+                      <Select
+                        key={slot.slot}
+                        label={slot.label}
+                        value={options[slot.optionKey] ?? ""}
+                        disabled={busy}
+                        onChange={(e) => onUpdateOptions({ [slot.optionKey]: e.target.value })}
+                      >
+                        <option value="">ตามฟอนต์หลัก ({baseFontLabel})</option>
+                        {fonts.map((f) => (
+                          <option key={f.key} value={f.key}>
+                            {f.label}
+                          </option>
+                        ))}
+                      </Select>
+                    ))}
+                  </div>
+                </Collapsible>
 
                 <div className="border-t border-[var(--border-subtle)] pt-3">
                   <div className="mb-1.5 text-helper font-medium text-[var(--ink-secondary)]">

@@ -22,17 +22,53 @@ use crate::rich_color::{ColorWorkbook, SheetRef};
 
 pub const EXPORT_URL_TEMPLATE: &str =
     "https://docs.google.com/spreadsheets/d/{id}/export?format=xlsx";
+pub const EXPORT_TAB_URL_TEMPLATE: &str =
+    "https://docs.google.com/spreadsheets/d/{id}/export?format=xlsx&gid={gid}";
 pub const USER_AGENT: &str = "ThaiW3Setup (+https://github.com/)";
+pub const REWORK_SHEET_ID: &str = "126vDT8d3oQkt_-XsLT8Ii1bTu-ZdrxHKHvMXgT5AGSc";
 
-pub const SOURCES: &[(&str, &[&str])] = &[
-    ("1lwoUZkMQcFwl_nlzV7UG9qxij6CMc5YuJOSsMuK3ZH8", &["v3", "v4"]),
-    ("1YZvH6sd3XjPcLmz5nlRVkHd2Wm1psU1KthHtwSeG3t4", &["NextGen"]),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SheetLayout {
+    /// Legacy v3/v4/NextGen sheets: data from row 3, ID in col A (0), Thai in col E (4).
+    LegacyColE,
+    /// Header-driven sheets: scan rows 1..=10 for "ID" and "THAI" / "TRANSLATE".
+    HeaderIdThai,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct IdSource {
+    pub sheet_id: &'static str,
+    pub tabs: &'static [&'static str],
+    pub layout: SheetLayout,
+    /// Download each requested tab individually via `&gid=` when gid is known.
+    pub single_tab_export: bool,
+}
+
+pub const ID_SOURCES: &[IdSource] = &[
+    IdSource {
+        sheet_id: "1lwoUZkMQcFwl_nlzV7UG9qxij6CMc5YuJOSsMuK3ZH8",
+        tabs: &["v3", "v4"],
+        layout: SheetLayout::LegacyColE,
+        single_tab_export: false,
+    },
+    IdSource {
+        sheet_id: "1YZvH6sd3XjPcLmz5nlRVkHd2Wm1psU1KthHtwSeG3t4",
+        tabs: &["NextGen"],
+        layout: SheetLayout::LegacyColE,
+        single_tab_export: false,
+    },
+    IdSource {
+        sheet_id: REWORK_SHEET_ID,
+        tabs: &["บทสนทนา"],
+        layout: SheetLayout::HeaderIdThai,
+        single_tab_export: true,
+    },
 ];
 
 pub const TEXT_SOURCES: &[&str] = &["1Ar5MVSc4Mdr7YAFssOmTJcJ9IyHrtxUZxt649-DhnA4"];
 
 pub const CACHE_NAME: &str = "translations.json.gz";
-pub const CACHE_FORMAT: u32 = 3;
+pub const CACHE_FORMAT: u32 = 4;
 pub const CACHE_MAX_AGE: f64 = 24.0 * 3600.0;
 
 #[derive(Debug, Error)]
@@ -136,6 +172,12 @@ pub fn known_gid(sheet_id: &str, tab: &str) -> Option<u64> {
             "Sheet56" => Some(843600253),
             _ => None,
         },
+        REWORK_SHEET_ID => match tab {
+            "บทสนทนา" => Some(753220311),
+            "UIHUD" => Some(446476058),
+            "เครดิต" => Some(1915234542),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -219,10 +261,57 @@ impl Translations {
         }
         self.origin_for_id(sid)
     }
+
+    pub fn is_rework_id(&self, sid: u32) -> bool {
+        if !self.thai.get(&sid).is_some_and(|s| !s.is_empty()) {
+            return false;
+        }
+        let Some(&(idx, _)) = self.id_origins.get(&sid) else {
+            return false;
+        };
+        self.origin_sheets
+            .get(idx as usize)
+            .is_some_and(|meta| meta.sheet_id == REWORK_SHEET_ID)
+    }
+}
+
+/// Cell links in `REWORK_SHEET_ID` for real in-game strings that are not yet migrated into
+/// `ID_SOURCES` (so they stay marked as untranslated in Search while still linking to the sheet).
+pub fn pending_rework_origin(sid: u32) -> Option<CellOrigin> {
+    let (tab, gid, row) = match sid {
+        1_451_430 => ("UIHUD", 446_476_058, 3338),
+        1_453_893 => ("UIHUD", 446_476_058, 3339),
+        1_453_894 => ("UIHUD", 446_476_058, 3340),
+        1_486_815 => ("เครดิต", 1_915_234_542, 2037),
+        1_486_816 => ("เครดิต", 1_915_234_542, 2038),
+        1_486_817 => ("เครดิต", 1_915_234_542, 2039),
+        _ => return None,
+    };
+    Some(CellOrigin {
+        sheet_id: REWORK_SHEET_ID.to_string(),
+        tab: tab.to_string(),
+        gid: Some(gid),
+        col: "C".to_string(),
+        row,
+        label: tab.to_string(),
+    })
 }
 
 pub fn normalize(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn parse_numeric_id(text: &str) -> Option<u32> {
+    let s = text.trim();
+    if let Ok(v) = s.parse::<u32>() {
+        return Some(v);
+    }
+    if let Ok(f) = s.parse::<f64>() {
+        if f.is_finite() && f >= 0.0 {
+            return Some(f as u32);
+        }
+    }
+    None
 }
 
 pub fn parse_xlsx(data: Vec<u8>, sheets: &[&str]) -> Result<HashMap<u32, String>, SheetError> {
@@ -237,6 +326,24 @@ pub fn parse_xlsx_with_origins(
     gids: &HashMap<String, u64>,
     base_meta_idx: u16,
 ) -> Result<(HashMap<u32, String>, Vec<SheetOriginMeta>, HashMap<u32, (u16, u32)>), SheetError> {
+    parse_xlsx_with_layout_and_origins(
+        data,
+        sheet_id,
+        sheets,
+        gids,
+        base_meta_idx,
+        SheetLayout::LegacyColE,
+    )
+}
+
+pub fn parse_xlsx_with_layout_and_origins(
+    data: Vec<u8>,
+    sheet_id: &str,
+    sheets: &[&str],
+    gids: &HashMap<String, u64>,
+    base_meta_idx: u16,
+    layout: SheetLayout,
+) -> Result<(HashMap<u32, String>, Vec<SheetOriginMeta>, HashMap<u32, (u16, u32)>), SheetError> {
     let mut wb = ColorWorkbook::from_bytes(data)?;
     let existing: Vec<String> = wb.sheetnames().into_iter().map(str::to_string).collect();
     let mut out = HashMap::new();
@@ -244,34 +351,102 @@ pub fn parse_xlsx_with_origins(
     let mut origins: HashMap<u32, (u16, u32)> = HashMap::new();
 
     for &name in sheets {
-        if !existing.iter().any(|s| s == name) {
+        let sheet_ref = if existing.iter().any(|s| s == name) {
+            SheetRef::Name(name)
+        } else if layout == SheetLayout::HeaderIdThai && existing.len() == 1 {
+            SheetRef::Index(0)
+        } else {
             tracing::warn!(sheet = name, "sheet not found");
             continue;
-        }
+        };
+
         let meta_idx = base_meta_idx + metas.len() as u16;
         let gid = gids.get(name).copied().or_else(|| known_gid(sheet_id, name));
-        metas.push(SheetOriginMeta {
-            sheet_id: sheet_id.to_string(),
-            tab: name.to_string(),
-            gid,
-            col: "E".to_string(),
-            label: name.to_string(),
-        });
 
-        for (row_num, row) in wb.rows(SheetRef::Name(name), 3, Some(5), true)? {
-            let Some(c0) = row.get(&0) else {
-                continue;
-            };
-            let Ok(sid) = c0.text.trim().parse::<u32>() else {
-                continue;
-            };
-            let c4 = row.get(&4);
-            let has_thai = c4.is_some_and(|c| !c.text.trim().is_empty());
-            if has_thai {
-                out.insert(sid, c4.unwrap().tagged.clone());
-                origins.insert(sid, (meta_idx, row_num as u32));
-            } else {
-                origins.entry(sid).or_insert((meta_idx, row_num as u32));
+        match layout {
+            SheetLayout::LegacyColE => {
+                metas.push(SheetOriginMeta {
+                    sheet_id: sheet_id.to_string(),
+                    tab: name.to_string(),
+                    gid,
+                    col: "E".to_string(),
+                    label: name.to_string(),
+                });
+
+                for (row_num, row) in wb.rows(sheet_ref, 3, Some(5), true)? {
+                    let Some(c0) = row.get(&0) else {
+                        continue;
+                    };
+                    let Some(sid) = parse_numeric_id(&c0.text) else {
+                        continue;
+                    };
+                    let c4 = row.get(&4);
+                    let has_thai = c4.is_some_and(|c| !c.text.trim().is_empty());
+                    if has_thai {
+                        out.insert(sid, c4.unwrap().tagged.clone());
+                        origins.insert(sid, (meta_idx, row_num as u32));
+                    } else {
+                        origins.entry(sid).or_insert((meta_idx, row_num as u32));
+                    }
+                }
+            }
+            SheetLayout::HeaderIdThai => {
+                let rows = wb.rows(sheet_ref, 1, Some(6), true)?;
+                let mut id_col: Option<usize> = None;
+                let mut th_col: Option<usize> = None;
+
+                for (idx, (row_num, row)) in rows.into_iter().enumerate() {
+                    let max_c = row.keys().copied().max().unwrap_or(0);
+                    let text_at = |c: usize| -> String {
+                        row.get(&c)
+                            .map(|cell| cell.text.trim().to_string())
+                            .unwrap_or_default()
+                    };
+
+                    if id_col.is_none() {
+                        let mut found_id = None;
+                        let mut found_thai = None;
+                        let mut found_translate = None;
+                        for c in 0..=max_c {
+                            let u = text_at(c).to_uppercase();
+                            if u == "ID" && found_id.is_none() {
+                                found_id = Some(c);
+                            } else if u == "THAI" && found_thai.is_none() {
+                                found_thai = Some(c);
+                            } else if u == "TRANSLATE" && found_translate.is_none() {
+                                found_translate = Some(c);
+                            }
+                        }
+                        if let (Some(ic), Some(tc)) = (found_id, found_thai.or(found_translate)) {
+                            id_col = Some(ic);
+                            th_col = Some(tc);
+                            metas.push(SheetOriginMeta {
+                                sheet_id: sheet_id.to_string(),
+                                tab: name.to_string(),
+                                gid,
+                                col: col_letter(tc),
+                                label: name.to_string(),
+                            });
+                        } else if idx >= 10 {
+                            break;
+                        }
+                        continue;
+                    }
+
+                    let ic = id_col.unwrap();
+                    let tc = th_col.unwrap();
+                    let Some(sid) = parse_numeric_id(&text_at(ic)) else {
+                        continue;
+                    };
+                    let cell = row.get(&tc);
+                    let has_thai = cell.is_some_and(|c| !c.text.trim().is_empty());
+                    if has_thai {
+                        out.insert(sid, cell.unwrap().tagged.clone());
+                        origins.insert(sid, (meta_idx, row_num as u32));
+                    } else {
+                        origins.entry(sid).or_insert((meta_idx, row_num as u32));
+                    }
+                }
             }
         }
     }
@@ -353,6 +528,23 @@ pub(crate) fn download_sheet_xlsx(
     Ok(bytes)
 }
 
+pub(crate) fn download_sheet_tab_xlsx(
+    sheet_id: &str,
+    gid: u64,
+    progress: ProgressCallback<'_>,
+) -> Result<Vec<u8>, SheetError> {
+    let url = EXPORT_TAB_URL_TEMPLATE
+        .replace("{id}", sheet_id)
+        .replace("{gid}", &gid.to_string());
+    progress(0.3, "กำลังดาวน์โหลดคำแปล...");
+    let bytes = net::get_bytes(&url, USER_AGENT, 120)?;
+    progress(
+        1.0,
+        &format!("กำลังดาวน์โหลดคำแปล {} KB", bytes.len() / 1024),
+    );
+    Ok(bytes)
+}
+
 pub struct OnlineFetchResult {
     pub thai: HashMap<u32, String>,
     pub by_text: HashMap<String, String>,
@@ -372,12 +564,12 @@ pub fn fetch_online_with_origins(
     progress: ProgressCallback<'_>,
 ) -> Result<OnlineFetchResult, SheetError> {
     enum Job<'a> {
-        Ids(&'a str, &'a [&'a str]),
+        Ids(IdSource),
         Text(&'a str),
     }
     let mut jobs = Vec::new();
-    for &(id, tabs) in SOURCES {
-        jobs.push(Job::Ids(id, tabs));
+    for &src in ID_SOURCES {
+        jobs.push(Job::Ids(src));
     }
     for &id in TEXT_SOURCES {
         jobs.push(Job::Text(id));
@@ -393,16 +585,58 @@ pub fn fetch_online_with_origins(
     for (i, job) in jobs.iter().enumerate() {
         let p = scaled(progress, i as f32 * step, (i as f32 + 0.7) * step);
         match *job {
-            Job::Ids(id, tabs) => {
-                let data = download_sheet_xlsx(id, &p)?;
-                progress((i as f32 + 0.75) * step, "กำลังอ่านไฟล์คำแปล...");
-                let gids = fetch_sheet_gids(id);
-                let base_idx = origin_sheets.len() as u16;
-                let (part, metas, part_origins) =
-                    parse_xlsx_with_origins(data, id, tabs, &gids, base_idx)?;
-                origin_sheets.extend(metas);
-                merged.extend(part);
-                id_origins.extend(part_origins);
+            Job::Ids(src) => {
+                let gids = fetch_sheet_gids(src.sheet_id);
+                let tab_gids: Option<Vec<(&str, u64)>> = if src.single_tab_export {
+                    src.tabs
+                        .iter()
+                        .map(|&tab| {
+                            gids.get(tab)
+                                .copied()
+                                .or_else(|| known_gid(src.sheet_id, tab))
+                                .map(|gid| (tab, gid))
+                        })
+                        .collect()
+                } else {
+                    None
+                };
+
+                if let Some(tabs_with_gid) = tab_gids {
+                    let sub_step = step / tabs_with_gid.len().max(1) as f32;
+                    for (j, (tab, gid)) in tabs_with_gid.into_iter().enumerate() {
+                        let base = i as f32 * step + j as f32 * sub_step;
+                        let p_tab = scaled(progress, base, base + 0.7 * sub_step);
+                        let data = download_sheet_tab_xlsx(src.sheet_id, gid, &p_tab)?;
+                        progress(base + 0.75 * sub_step, "กำลังอ่านไฟล์คำแปล...");
+                        let base_idx = origin_sheets.len() as u16;
+                        let (part, metas, part_origins) = parse_xlsx_with_layout_and_origins(
+                            data,
+                            src.sheet_id,
+                            &[tab],
+                            &gids,
+                            base_idx,
+                            src.layout,
+                        )?;
+                        origin_sheets.extend(metas);
+                        merged.extend(part);
+                        id_origins.extend(part_origins);
+                    }
+                } else {
+                    let data = download_sheet_xlsx(src.sheet_id, &p)?;
+                    progress((i as f32 + 0.75) * step, "กำลังอ่านไฟล์คำแปล...");
+                    let base_idx = origin_sheets.len() as u16;
+                    let (part, metas, part_origins) = parse_xlsx_with_layout_and_origins(
+                        data,
+                        src.sheet_id,
+                        src.tabs,
+                        &gids,
+                        base_idx,
+                        src.layout,
+                    )?;
+                    origin_sheets.extend(metas);
+                    merged.extend(part);
+                    id_origins.extend(part_origins);
+                }
             }
             Job::Text(id) => {
                 let data = download_sheet_xlsx(id, &p)?;
@@ -661,5 +895,111 @@ mod tests {
             origin.url(),
             "https://docs.google.com/spreadsheets/d/1lwoUZkMQcFwl_nlzV7UG9qxij6CMc5YuJOSsMuK3ZH8/edit#gid=1810691290&range=E1042"
         );
+        assert_eq!(known_gid(REWORK_SHEET_ID, "บทสนทนา"), Some(753220311));
+    }
+
+    #[test]
+    fn header_id_thai_parser_and_rework_origin_detection() {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+
+        let mut buf = Vec::new();
+        {
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+            let opts = SimpleFileOptions::default();
+            zip.start_file("[Content_Types].xml", opts).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>"#,
+            )
+            .unwrap();
+            zip.start_file("_rels/.rels", opts).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"#,
+            )
+            .unwrap();
+            zip.start_file("xl/_rels/workbook.xml.rels", opts).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>"#,
+            )
+            .unwrap();
+            zip.start_file("xl/workbook.xml", opts).unwrap();
+            zip.write_all(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">
+  <sheets><sheet name=\"บทสนทนา\" sheetId=\"1\" r:id=\"rId1\"/></sheets>
+</workbook>"
+                    .as_bytes(),
+            )
+            .unwrap();
+            zip.start_file("xl/worksheets/sheet1.xml", opts).unwrap();
+            zip.write_all(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">
+  <sheetData>
+    <row r=\"1\">
+      <c r=\"A1\" t=\"inlineStr\"><is><t>ID</t></is></c>
+      <c r=\"B1\" t=\"inlineStr\"><is><t>ENGLISH</t></is></c>
+      <c r=\"C1\" t=\"inlineStr\"><is><t>THAI</t></is></c>
+    </row>
+    <row r=\"2\">
+      <c r=\"A2\"><v>1000008</v></c>
+      <c r=\"B2\" t=\"inlineStr\"><is><t>A few.</t></is></c>
+      <c r=\"C2\" t=\"inlineStr\"><is><t>มีบ้าง</t></is></c>
+    </row>
+  </sheetData>
+</worksheet>"
+                    .as_bytes(),
+            )
+            .unwrap();
+            zip.finish().unwrap();
+        }
+
+        let mut gids = HashMap::new();
+        gids.insert("บทสนทนา".to_string(), 753220311u64);
+        let (map, metas, origins) = parse_xlsx_with_layout_and_origins(
+            buf,
+            REWORK_SHEET_ID,
+            &["บทสนทนา"],
+            &gids,
+            0,
+            SheetLayout::HeaderIdThai,
+        )
+        .unwrap();
+        assert_eq!(map.get(&1000008).map(String::as_str), Some("มีบ้าง"));
+        assert_eq!(metas[0].col, "C");
+        assert_eq!(origins.get(&1000008), Some(&(0, 2)));
+
+        let tr = Translations {
+            thai: map,
+            origin_sheets: metas,
+            id_origins: origins,
+            ..Default::default()
+        };
+        assert!(tr.is_rework_id(1000008));
+        assert!(!tr.is_rework_id(9999999));
+
+        let p1 = pending_rework_origin(1_451_430).unwrap();
+        assert_eq!(p1.label, "UIHUD");
+        assert_eq!(p1.cell_ref(), "C3338");
+        assert_eq!(
+            p1.url(),
+            "https://docs.google.com/spreadsheets/d/126vDT8d3oQkt_-XsLT8Ii1bTu-ZdrxHKHvMXgT5AGSc/edit#gid=446476058&range=C3338"
+        );
+        let p2 = pending_rework_origin(1_486_815).unwrap();
+        assert_eq!(p2.label, "เครดิต");
+        assert_eq!(p2.cell_ref(), "C2037");
+        assert!(pending_rework_origin(1_000_008).is_none());
     }
 }

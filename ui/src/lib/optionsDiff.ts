@@ -1,3 +1,4 @@
+import { effectiveFontMix } from "./fontMix";
 import type { CustomSheetConfig, InstallOptions } from "./types";
 
 export const COMMUNITY_SHEET_ID = "1kIj-WNi24iy3--NLHNzcIj5szOBXoxHJGdwRQNj0etk";
@@ -28,6 +29,10 @@ export function countEnabledNameTabs(opts: InstallOptions): { enabled: number; t
 export const DEFAULT_SUBTITLE_STYLE_OPTIONS: Pick<
   InstallOptions,
   | "font"
+  | "mix_fonts"
+  | "font_dialog"
+  | "font_title"
+  | "font_book"
   | "subtitle_style"
   | "color1"
   | "color2"
@@ -41,6 +46,10 @@ export const DEFAULT_SUBTITLE_STYLE_OPTIONS: Pick<
   | "show_speaker_sub"
 > = {
   font: "CSPraKas",
+  mix_fonts: false,
+  font_dialog: "",
+  font_title: "",
+  font_book: "",
   subtitle_style: true,
   color1: "#FFFFFF",
   color2: "#B8C0CC",
@@ -83,8 +92,13 @@ export function getPendingChangeLabels(
     labels.push("รูปแบบซับและโมดูล");
   }
 
+  const curMix = effectiveFontMix(current);
+  const instMix = effectiveFontMix(installed);
   if (
-    current.font !== installed.font ||
+    curMix.base !== instMix.base ||
+    curMix.dialog !== instMix.dialog ||
+    curMix.title !== instMix.title ||
+    curMix.book !== instMix.book ||
     current.subtitle_style !== installed.subtitle_style ||
     current.color1 !== installed.color1 ||
     current.color2 !== installed.color2 ||

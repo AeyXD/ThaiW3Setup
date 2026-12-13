@@ -11,6 +11,13 @@ import {
   Switch,
 } from "../design/primitives";
 import { renderSubtitlePreview } from "../lib/fontCanvas";
+import {
+  effectiveFontForSlot,
+  FONT_MIX_PRESETS,
+  FONT_SLOT_META,
+  isFontMixActive,
+  matchesFontMixPreset,
+} from "../lib/fontMix";
 import type { FontAtlas, FontsMeta, InstallOptions } from "../lib/types";
 
 interface Props {
@@ -76,6 +83,9 @@ export function SubtitleScreen({
   }, [options, fontAtlas]);
 
   const fonts = fontsMeta?.fonts ?? [{ key: options.font, label: options.font }];
+  const baseFontLabel = fonts.find((f) => f.key === options.font)?.label ?? options.font;
+  const dialogFontActive =
+    isFontMixActive(options) && effectiveFontForSlot(options, "dialog") !== options.font;
   const styleEnabled = options.subtitle_style;
 
   const handleReset = () => {
@@ -99,7 +109,7 @@ export function SubtitleScreen({
             </div>
             <div className="text-xs text-[var(--ink-secondary)]">
               {fontAtlas && Object.keys(fontAtlas.glyphs).length > 0
-                ? `แสดงเส้นฟอนต์จริงจากเกม (${fontAtlas.name})`
+                ? `แสดงเส้นฟอนต์จริงจากเกม (${fontAtlas.name})${dialogFontActive ? " · ฟอนต์ฉากสนทนา/ซับ" : ""}`
                 : "แสดงตัวอย่างด้วยฟอนต์ระบบ (ฟอนต์จริงจากเกมจะโหลดอัตโนมัติในแอป)"}
             </div>
           </div>
@@ -162,9 +172,9 @@ export function SubtitleScreen({
               </Collapsible>
             </div>
 
-            <div className="border-t border-[var(--border-subtle)] pt-3">
+            <div className="space-y-3 border-t border-[var(--border-subtle)] pt-3">
               <Select
-                label="ฟอนต์ภาษาไทย"
+                label={options.mix_fonts ? "ฟอนต์หลัก (UI ทั่วไป)" : "ฟอนต์ภาษาไทย"}
                 value={options.font}
                 disabled={busy}
                 onChange={(e) => {
@@ -178,6 +188,85 @@ export function SubtitleScreen({
                   </option>
                 ))}
               </Select>
+
+              <Switch
+                checked={options.mix_fonts}
+                disabled={busy}
+                onChange={(v) => {
+                  onUpdateOptions({ mix_fonts: v });
+                  setPreviewFlashTick((t) => t + 1);
+                }}
+                label="ผสมฟอนต์แยกส่วน"
+                description="เลือกฟอนต์ต่างกันสำหรับฉากสนทนา หัวข้อ/เควส และหนังสือ/จดหมาย/ป้ายชื่อสถานที่"
+              />
+
+              <Collapsible open={options.mix_fonts}>
+                <div className="space-y-3 rounded-[var(--radius-control)] border border-[var(--border-subtle)] bg-[var(--surface-sunken)] p-3">
+                  <div>
+                    <div className="mb-1.5 text-xs font-medium text-[var(--ink-secondary)]">
+                      ชุดแนะนำ (Presets)
+                    </div>
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                      {FONT_MIX_PRESETS.map((preset) => {
+                        const active = matchesFontMixPreset(options, preset);
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            disabled={busy}
+                            onClick={() => {
+                              onUpdateOptions({
+                                mix_fonts: true,
+                                font: preset.font,
+                                font_dialog: preset.font_dialog,
+                                font_title: preset.font_title,
+                                font_book: preset.font_book,
+                              });
+                              setPreviewFlashTick((t) => t + 1);
+                            }}
+                            className={`rounded-[var(--radius-tag)] border px-2.5 py-2 text-left transition-colors duration-[var(--motion-fast)] cursor-pointer disabled:opacity-50 ${
+                              active
+                                ? "border-[var(--accent-primary)] bg-[var(--accent-tint)] [box-shadow:var(--highlight-top)]"
+                                : "border-[var(--border-subtle)] bg-[var(--surface-elevated)] hover:border-[var(--border-strong)]"
+                            }`}
+                          >
+                            <div className="text-xs font-medium text-[var(--ink-primary)]">
+                              {preset.label}
+                            </div>
+                            <div className="mt-0.5 text-[11px] leading-snug text-[var(--ink-muted)]">
+                              {preset.description}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5 border-t border-[var(--border-subtle)] pt-2.5">
+                    {FONT_SLOT_META.map((slot) => (
+                      <Select
+                        key={slot.slot}
+                        label={slot.label}
+                        value={options[slot.optionKey] ?? ""}
+                        disabled={busy}
+                        onChange={(e) => {
+                          onUpdateOptions({ [slot.optionKey]: e.target.value });
+                          if (slot.slot === "dialog") {
+                            setPreviewFlashTick((t) => t + 1);
+                          }
+                        }}
+                      >
+                        <option value="">ตามฟอนต์หลัก ({baseFontLabel})</option>
+                        {fonts.map((f) => (
+                          <option key={f.key} value={f.key}>
+                            {f.label}
+                          </option>
+                        ))}
+                      </Select>
+                    ))}
+                  </div>
+                </div>
+              </Collapsible>
             </div>
 
             <div className="border-t border-[var(--border-subtle)] pt-2.5">

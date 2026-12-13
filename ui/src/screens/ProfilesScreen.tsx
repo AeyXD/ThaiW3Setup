@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { BookmarkPlus, Check, ChevronRight, RotateCcw, Trash2 } from "lucide-react";
 import { Badge, Button, Input, Panel, type Tone } from "../design/primitives";
+import { formatFontSummary } from "../lib/fontMix";
 import { deleteProfile, listProfiles, saveProfile } from "../lib/ipc";
 import type { InstallOptions, SettingsProfile } from "../lib/types";
 
@@ -58,6 +59,10 @@ export function ProfilesScreen({
   const handleApply = (p: SettingsProfile) => {
     onApplyProfile({
       ...p.options,
+      mix_fonts: p.options.mix_fonts ?? false,
+      font_dialog: p.options.font_dialog ?? "",
+      font_title: p.options.font_title ?? "",
+      font_book: p.options.font_book ?? "",
       game_path: options.game_path || p.options.game_path,
     });
     setAppliedId(p.id);
@@ -128,7 +133,7 @@ export function ProfilesScreen({
                       {p.name}
                     </div>
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--ink-muted)]">
-                      <Badge>{p.options.font}</Badge>
+                      <Badge>{formatFontSummary(p.options)}</Badge>
                       <Badge>{p.options.mode === "double" ? "ซับสองภาษา" : "ไทยล้วน"}</Badge>
                       <Badge>ขนาด {p.options.size1}px</Badge>
                       <span>อัปเดต: {dt}</span>

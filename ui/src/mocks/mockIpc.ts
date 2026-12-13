@@ -82,6 +82,10 @@ const MOCK_SHEETS: CustomSheetConfig[] = [
 let mockOptions: InstallOptions = {
   game_path: "C:\\Program Files (x86)\\Steam\\steamapps\\common\\The Witcher 3",
   font: "CSPraKas",
+  mix_fonts: false,
+  font_dialog: "",
+  font_title: "",
+  font_book: "",
   mode: "double",
   thai_first: true,
   color1: "#FFFFFF",

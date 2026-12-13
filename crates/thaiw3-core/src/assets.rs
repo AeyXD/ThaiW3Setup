@@ -8,8 +8,12 @@ use thiserror::Error;
 
 use crate::bundle::{read_bundle, write_bundle, BundleError, BundleFile};
 use crate::metastore::{build_metastore, BundleLayout};
+use crate::options::FontMix;
 use crate::paths::assets_dir;
-use crate::swf_font::{add_empty_glyph, alias_glyphs, SwfFontError};
+use crate::swf_font::{
+    add_empty_glyph, alias_glyphs, embed_font_faces, SwfFontError, FACE_BOOK, FACE_DIALOG,
+    FACE_TITLE,
+};
 
 pub const FONT_PATH: &str = "gameplay\\gui_new\\swf\\witcher3\\fonts_en.redswf";
 pub const PREVIEW_SCENES: &[&str] = &[
@@ -127,6 +131,31 @@ pub fn font_files(font: &str) -> Result<Vec<BundleFile>, AssetError> {
         )));
     }
     Ok(files)
+}
+
+pub fn font_files_mixed(mix: &FontMix) -> Result<Vec<BundleFile>, AssetError> {
+    let mut base = font_files(&mix.base)?;
+    if !mix.is_mixed() {
+        return Ok(base);
+    }
+
+    let mut loaded: Vec<(&str, Vec<BundleFile>)> = Vec::new();
+    for (face, slot) in [
+        (FACE_DIALOG, &mix.dialog),
+        (FACE_TITLE, &mix.title),
+        (FACE_BOOK, &mix.book),
+    ] {
+        if let Some(ref key) = slot {
+            loaded.push((face, font_files(key)?));
+        }
+    }
+
+    let extras: Vec<(&str, &[u8])> = loaded
+        .iter()
+        .map(|(face, files)| (*face, files[0].data.as_slice()))
+        .collect();
+    base[0].data = embed_font_faces(&base[0].data, &extras)?;
+    Ok(base)
 }
 
 pub fn storybook_files(_slot: &str) -> Result<Vec<BundleFile>, AssetError> {

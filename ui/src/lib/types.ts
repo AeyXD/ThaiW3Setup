@@ -34,9 +34,22 @@ export interface CustomSheetConfig {
   name_mode: string;
 }
 
+export type FontSlot = "base" | "dialog" | "title" | "book";
+
+export interface FontMixConfig {
+  base: string;
+  dialog: string | null;
+  title: string | null;
+  book: string | null;
+}
+
 export interface InstallOptions {
   game_path: string;
   font: string;
+  mix_fonts: boolean;
+  font_dialog: string;
+  font_title: string;
+  font_book: string;
   mode: "thai" | "double";
   thai_first: boolean;
   color1: string;
@@ -193,6 +206,7 @@ export interface PreviewTextSpan {
 export interface PreviewRegionBox {
   id: string;
   label: string;
+  fontSlot?: FontSlot;
   x: number;
   y: number;
   w: number;
