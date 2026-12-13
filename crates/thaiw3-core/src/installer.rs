@@ -22,6 +22,7 @@ use crate::compat::{
     PatchStatus, MISSING,
 };
 use crate::custom::merged_overrides;
+use crate::game_credits::credits_files;
 use crate::game_detect::{identify, GameInfo};
 use crate::logo::{logo_available, logo_files, LogoError};
 use crate::mods_settings::{self, ModSetting};
@@ -907,6 +908,10 @@ fn build_mods(
                 );
             }
         }
+    }
+    match credits_files(&game.content0()) {
+        Ok(csvs) => gui_files.extend(csvs),
+        Err(err) => tracing::warn!(%err, "game credits skipped"),
     }
     cancel.check()?;
     let gui_filtered: Vec<_> = gui_files

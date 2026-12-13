@@ -1,12 +1,13 @@
 /*
- * รายชื่อผู้มีส่วนร่วมและเครดิตสำหรับหน้าต่าง "เกี่ยวกับ ThaiW3Setup"
+ * รายชื่อผู้มีส่วนร่วมและเครดิตสำหรับหน้าต่าง "เกี่ยวกับ ThaiW3Setup" และเครดิตท้ายเกม
  *
  * วิธีเพิ่มเครดิตในอนาคต:
- * - เพิ่มผู้มีส่วนร่วม: เติมรายการ `{ name: "...", role?: "..." }` ในหมวดที่ต้องการภายใน `CREDIT_SECTIONS`
- * - เพิ่มหมวดใหม่ (เช่น ผู้ทดสอบ, ชุมชน): เพิ่ม object ใหม่ใน `CREDIT_SECTIONS` โดยปรับ `title` / `subtitle` ได้ทันที
- * - เพิ่มฟอนต์: เติมรายการ `{ name: "...", credit: "..." }` ใน `FONT_CREDITS`
+ * - เพิ่มผู้มีส่วนร่วม หมวดใหม่ หรือฟอนต์: แก้ไขใน `crates/thaiw3-core/data/credits.json` (`sections` / `fonts`)
+ *   (ข้อมูลที่แก้จะถูกนำไปแสดงทั้งในหน้าต่างเกี่ยวกับและในเครดิตท้ายเกมหลังติดตั้ง/อัปเดต)
  * - เพิ่มทรัพยากร/ขอบคุณพิเศษ: เติมรายการใน `RESOURCE_CREDITS` (ใส่ลิงก์ได้ด้วย `{ label, url }`)
  */
+
+import creditsData from "../../../crates/thaiw3-core/data/credits.json";
 
 export interface CreditMember {
   name: string;
@@ -33,56 +34,9 @@ export interface ResourceCredit {
   parts: CreditTextPart[];
 }
 
-export const CREDIT_SECTIONS: CreditSection[] = [
-  {
-    id: "setup",
-    title: "ผู้พัฒนาโปรแกรมติดตั้ง",
-    subtitle: "SETUP & ENGINEERING",
-    members: [
-      { name: "ภาคภูมิ ใจเสนอ", role: "Source code" },
-      { name: "F0rD (พีรศักดิ์ แซ่ตัน)" },
-      { name: "AeyXD" },
-    ],
-  },
-  {
-    id: "translation",
-    title: "ทีมแปลภาษาไทย",
-    subtitle: "THAI LOCALIZATION",
-    members: [
-      { name: "ผู้มีส่วนร่วมการแปลจากกลุ่ม The Witcher Thailand" },
-      { name: "ทีม w3tu / Kuntoon" },
-      { name: "Thanawat Waewsri" },
-      { name: "F0rD (พีรศักดิ์ แซ่ตัน)" },
-    ],
-  },
-  {
-    id: "proofreading",
-    title: "ผู้ตรวจสอบและปรับปรุงคำแปล",
-    subtitle: "EDITING & QA",
-    members: [{ name: "Thanawat Waewsri" }],
-  },
-];
+export const CREDIT_SECTIONS: CreditSection[] = creditsData.sections;
 
-export const FONT_CREDITS: FontCredit[] = [
-  { name: "CS PraKas", credit: "ออกแบบโดย คุณชนก สามิติ" },
-  {
-    name: "Layiji MaHaNiYom",
-    credit: "ออกแบบโดย คุณนำโชค สินมงคลรักษา | เลย์อิจิ",
-  },
-  { name: "Prompt", credit: "ออกแบบโดย คัดสรร ดีมาก" },
-  {
-    name: "Sarabun",
-    credit: "ออกแบบโดย คุณศุภกิจ เฉลิมลาภ ปรับปรุงโดย คัดสรร ดีมาก",
-  },
-  {
-    name: "Srisakdi",
-    credit: "ออกแบบโดย ทีม อักษราเมธี (ไพโรจน์ เปี่ยมประจักพงษ์ และ บวร จรดล) ปรับปรุงโดย คัดสรร ดีมาก",
-  },
-  {
-    name: "supermarket",
-    credit: "ออกแบบโดย คุณฉัตรณรงค์ จริงศุภธาดา | ซูเปอร์สโตร์",
-  },
-];
+export const FONT_CREDITS: FontCredit[] = creditsData.fonts;
 
 export const RESOURCE_CREDITS: ResourceCredit[] = [
   {

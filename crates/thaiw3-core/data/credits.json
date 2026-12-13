@@ -1,0 +1,53 @@
+{
+  "sections": [
+    {
+      "id": "setup",
+      "title": "ผู้พัฒนาโปรแกรมติดตั้ง",
+      "subtitle": "SETUP & ENGINEERING",
+      "members": [
+        { "name": "ภาคภูมิ ใจเสนอ", "role": "Source code" },
+        { "name": "F0rD (Peerasak Saetan)" },
+        { "name": "AeyXD" }
+      ]
+    },
+    {
+      "id": "translation",
+      "title": "ทีมแปลภาษาไทย",
+      "subtitle": "THAI LOCALIZATION",
+      "members": [
+        { "name": "ผู้มีส่วนร่วมการแปลจากกลุ่ม The Witcher Thailand" },
+        { "name": "ทีม w3tu / Kuntoon" },
+        { "name": "Thanawat Waewsri" },
+        { "name": "F0rD (Peerasak Saetan)" }
+      ]
+    },
+    {
+      "id": "proofreading",
+      "title": "ผู้ตรวจสอบและปรับปรุงคำแปล",
+      "subtitle": "EDITING & QA",
+      "members": [
+        { "name": "Thanawat Waewsri" }
+      ]
+    }
+  ],
+  "fonts": [
+    { "name": "CS PraKas", "credit": "ออกแบบโดย คุณชนก สามิติ" },
+    {
+      "name": "Layiji MaHaNiYom",
+      "credit": "ออกแบบโดย คุณนำโชค สินมงคลรักษา | เลย์อิจิ"
+    },
+    { "name": "Prompt", "credit": "ออกแบบโดย คัดสรร ดีมาก" },
+    {
+      "name": "Sarabun",
+      "credit": "ออกแบบโดย คุณศุภกิจ เฉลิมลาภ ปรับปรุงโดย คัดสรร ดีมาก"
+    },
+    {
+      "name": "Srisakdi",
+      "credit": "ออกแบบโดย ทีม อักษราเมธี (ไพโรจน์ เปี่ยมประจักพงษ์ และ บวร จรดล) ปรับปรุงโดย คัดสรร ดีมาก"
+    },
+    {
+      "name": "supermarket",
+      "credit": "ออกแบบโดย คุณฉัตรณรงค์ จริงศุภธาดา | ซูเปอร์สโตร์"
+    }
+  ]
+}

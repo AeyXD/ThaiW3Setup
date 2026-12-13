@@ -6,6 +6,7 @@ pub mod bundle;
 pub mod compat;
 pub mod compat_text;
 pub mod custom;
+pub mod game_credits;
 pub mod game_detect;
 pub mod installer;
 pub mod logo;
