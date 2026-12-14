@@ -4486,7 +4486,7 @@ dependencies = [
 
 [[package]]
 name = "thaiw3-core"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "aho-corasick",
  "chrono",
@@ -4513,7 +4513,7 @@ dependencies = [
 
 [[package]]
 name = "thaiw3-setup"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "base64 0.22.1",
  "clap",
