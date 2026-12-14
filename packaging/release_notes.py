@@ -45,10 +45,10 @@ def main() -> None:
         lines += ["### สิ่งที่เปลี่ยน", *items, ""]
     lines += [
         "### วิธีติดตั้ง / อัปเดต",
-        f"1. ดาวน์โหลด `ThaiW3Setup-{version}.zip` แล้วแตกไฟล์ทั้งโฟลเดอร์",
-        "   (แตกทับโฟลเดอร์เดิมได้ ค่าที่ตั้งไว้ไม่หาย)",
-        "2. เปิด `ThaiW3Setup.exe` แล้วกด **ติดตั้ง / อัปเดต**",
-        "3. ถ้า Windows ขึ้น \"Windows protected your PC\" ให้กด **More info** > **Run anyway**",
+        f"1. **แบบตัวติดตั้ง (แนะนำ):** ดาวน์โหลด `ThaiW3Setup-{version}-setup.exe` แล้วรันติดตั้งทับเวอร์ชันเดิมได้ทันที (ค่าที่ตั้งไว้ไม่หาย)",
+        f"2. **แบบพกพา (Portable):** ดาวน์โหลด `ThaiW3Setup-{version}.zip` แล้วแตกไฟล์ทับโฟลเดอร์เดิม",
+        "3. เปิด **ThaiW3Setup** แล้วกด **ติดตั้ง / อัปเดต**",
+        "4. ถ้า Windows ขึ้น \"Windows protected your PC\" ให้กด **More info** > **Run anyway**",
         "",
         "### บน macOS (ทดลอง)",
         f"ดาวน์โหลด `ThaiW3Setup-macos-arm64-{version}.zip` (Mac ชิป Apple เท่านั้น)"

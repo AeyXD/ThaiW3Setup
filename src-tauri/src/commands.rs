@@ -49,7 +49,7 @@ use thaiw3_core::swf_font::{
     best_font, export_font_family_atlas, export_glyph_atlas, load_fonts, FontFamilyAtlas,
     FontGlyphAtlas,
 };
-use thaiw3_core::update::{check_for_update, is_newer, ReleaseInfo};
+use thaiw3_core::update::{check_for_update_for_install, is_newer, ReleaseInfo};
 use thaiw3_core::{paths, APP_NAME, APP_TITLE, VERSION};
 
 use crate::state::{AppState, OperationGuard};
@@ -1015,6 +1015,24 @@ pub async fn submit_report(
     .map_err(|e| e.to_string())?
 }
 
+async fn run_outside_tokio<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(move || {
+        let handle = std::thread::Builder::new()
+            .name("thaiw3-net".to_string())
+            .spawn(f)
+            .map_err(|e| e.to_string())?;
+        handle
+            .join()
+            .map_err(|_| "update check thread panicked".to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn check_update_info(
     app: AppHandle,
@@ -1046,10 +1064,10 @@ pub async fn check_update_info(
         }
     }
 
-    // Fallback (and primary path on Portable / macOS): GitHub Releases check.
-    let rel = tauri::async_runtime::spawn_blocking(check_for_update)
-        .await
-        .map_err(|e| e.to_string())?;
+    // Fallback (and primary path on Portable / macOS / unsigned Setup): GitHub Releases check.
+    let rel = run_outside_tokio(move || check_for_update_for_install(is_portable))
+        .await?
+        .map_err(|e| format!("ไม่สามารถเชื่อมต่อ GitHub เพื่อตรวจสอบอัปเดตได้ ({e})"))?;
     Ok(UpdateCheckDto {
         update_available: rel.is_some(),
         current_version: VERSION,

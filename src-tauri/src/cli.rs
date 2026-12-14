@@ -22,7 +22,7 @@ use thaiw3_core::options::{
 use thaiw3_core::progress::{noop, CancelToken};
 use thaiw3_core::sheet::{get_translations, get_translations_for_search, save_json_with_origins};
 use thaiw3_core::text_builder::{coverage, is_unused_dev_id, load_merged, thai_for, untranslated};
-use thaiw3_core::update::check_for_update;
+use thaiw3_core::update::check_for_update_for_install;
 use thaiw3_core::w3strings::hash_key;
 use thaiw3_core::{APP_NAME, VERSION};
 
@@ -403,14 +403,15 @@ fn run_inner() -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
         Commands::CheckUpdate => {
-            match check_for_update() {
-                None => println!("up to date ({VERSION})"),
-                Some(info) => {
+            match check_for_update_for_install(thaiw3_setup_lib::commands::detect_portable()) {
+                Ok(None) => println!("up to date ({VERSION})"),
+                Ok(Some(info)) => {
                     println!(
                         "new version {} (current {VERSION})\n{}\n\n{}",
                         info.version, info.download_url, info.notes
                     );
                 }
+                Err(e) => return Err(format!("update check failed: {e}")),
             }
             Ok(ExitCode::SUCCESS)
         }

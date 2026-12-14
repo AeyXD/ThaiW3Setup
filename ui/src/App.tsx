@@ -151,6 +151,13 @@ export function App() {
     }
   }, [ws.ready, survey.state?.shouldAutoPopup, anyModalOpen]);
 
+  const handleOpenUpdateDialog = useCallback(() => {
+    setUpdateOpen(true);
+    if (!upd.checking && (!upd.info?.updateAvailable || upd.error)) {
+      void upd.check();
+    }
+  }, [upd.checking, upd.info?.updateAvailable, upd.error, upd.check]);
+
   if (!ws.ready || !ws.options) {
     return (
       <div className="flex h-full items-center justify-center bg-[var(--surface-canvas)] text-helper text-[var(--ink-secondary)]">
@@ -361,7 +368,7 @@ export function App() {
         onBrowseGame={() => void handleBrowseGame()}
         onOpenModsFolder={handleOpenMods}
         onDismissUpdate={() => setDismissedUpdate(true)}
-        onOpenUpdateDialog={() => setUpdateOpen(true)}
+        onOpenUpdateDialog={handleOpenUpdateDialog}
         onInstall={() => void handleInstallClick()}
         canDiscardChanges={canDiscardChanges}
         onDiscardChanges={handleDiscardChanges}
@@ -514,6 +521,9 @@ export function App() {
         onClose={() => setUpdateOpen(false)}
         updateInfo={upd.info}
         appInfo={appInfo}
+        checking={upd.checking}
+        error={upd.error}
+        onCheckAgain={() => void upd.check()}
       />
 
       <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} appInfo={appInfo} />
