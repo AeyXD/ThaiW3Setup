@@ -276,6 +276,34 @@ pub fn strings_have_thai(path: &Path, language: &str) -> bool {
         > 100
 }
 
+/// Official Witcher 3 (base + DLCs + Next-Gen) string IDs live below 2,000,000;
+/// REDkit / w3strings community mods allocate IDs >= 2,000,000 (e.g. 211xxxx, 10xxxxxx).
+const BASE_GAME_STRING_ID_LIMIT: u32 = 2_000_000;
+
+fn has_thai_char(s: &str) -> bool {
+    s.chars().any(|c| ('\u{0e00}'..='\u{0e7f}').contains(&c))
+}
+
+/// Returns true if a `.w3strings` file looks like a competing base-game Thai
+/// translation (translates >100 vanilla string IDs and the majority of its
+/// Thai strings target base-game IDs rather than addon-mod custom IDs).
+pub fn strings_override_base_game_thai(path: &Path, language: &str) -> bool {
+    let Ok(w) = W3Strings::load(path, Some(language)) else {
+        return false;
+    };
+    let mut base_thai = 0usize;
+    let mut total_thai = 0usize;
+    for (&id, text) in &w.strings {
+        if has_thai_char(text) {
+            total_thai += 1;
+            if id < BASE_GAME_STRING_ID_LIMIT {
+                base_thai += 1;
+            }
+        }
+    }
+    base_thai > 100 && base_thai * 2 >= total_thai
+}
+
 pub fn foreign_thai_mods(game: &GameInfo, deep: bool) -> Vec<PathBuf> {
     other_mods(game)
         .into_iter()
@@ -296,7 +324,7 @@ pub fn foreign_thai_mods(game: &GameInfo, deep: bool) -> Vec<PathBuf> {
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("w3strings"))
                     && f.file_stem()
                         .and_then(|s| s.to_str())
-                        .is_some_and(|stem| strings_have_thai(&f, &stem.to_ascii_lowercase()))
+                        .is_some_and(|stem| strings_override_base_game_thai(&f, &stem.to_ascii_lowercase()))
             })
         })
         .collect()
@@ -1563,6 +1591,26 @@ mod tests {
         }
         w.keys.insert(1, 0x1234);
         w.save(&mods.join("modRenamedThai/content/tr.w3strings"))
+            .unwrap();
+
+        // Addon mod translations (IDs >= 2,000,000 or minority < 2M) must NOT be flagged
+        fs::create_dir_all(mods.join("mod0000_GwentRemake_Thai/content")).unwrap();
+        let mut wg = W3Strings::new("en", VERSION_UTF8);
+        for i in 10_000_000..10_000_400u32 {
+            wg.strings.insert(i, format!("การ์ดเกวนต์ {i}"));
+        }
+        wg.save(&mods.join("mod0000_GwentRemake_Thai/content/en.w3strings"))
+            .unwrap();
+
+        fs::create_dir_all(mods.join("modBrothersInArms/content")).unwrap();
+        let mut wb = W3Strings::new("en", VERSION_UTF8);
+        for i in 340_000..340_200u32 {
+            wb.strings.insert(i, format!("ข้อความเก่า {i}"));
+        }
+        for i in 2_110_000..2_110_800u32 {
+            wb.strings.insert(i, format!("ข้อความใหม่ {i}"));
+        }
+        wb.save(&mods.join("modBrothersInArms/content/en.w3strings"))
             .unwrap();
 
         assert_eq!(
