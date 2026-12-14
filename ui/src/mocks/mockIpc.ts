@@ -118,6 +118,7 @@ let mockOptions: InstallOptions = {
   compat_sources: {},
   custom_sheets: MOCK_SHEETS,
   known_default_sheets: [],
+  sheet_order_migrated: true,
 };
 
 let mockProfiles: SettingsProfile[] = [

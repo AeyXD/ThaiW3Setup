@@ -82,6 +82,7 @@ export interface InstallOptions {
   compat_sources: Record<string, string>;
   custom_sheets: CustomSheetConfig[];
   known_default_sheets: string[];
+  sheet_order_migrated?: boolean;
 }
 
 export interface StepDto {

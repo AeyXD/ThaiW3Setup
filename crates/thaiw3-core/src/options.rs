@@ -222,6 +222,10 @@ fn default_inline_names() -> bool {
     true
 }
 
+fn default_false() -> bool {
+    false
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InstallOptions {
@@ -264,6 +268,8 @@ pub struct InstallOptions {
     pub compat_sources: HashMap<String, String>,
     pub custom_sheets: Vec<CustomSheetConfig>,
     pub known_default_sheets: Vec<String>,
+    #[serde(default = "default_false")]
+    pub sheet_order_migrated: bool,
 }
 
 impl Default for InstallOptions {
@@ -310,6 +316,7 @@ impl Default for InstallOptions {
             compat_sources: HashMap::new(),
             custom_sheets: sheets,
             known_default_sheets: known,
+            sheet_order_migrated: true,
         }
     }
 }
@@ -477,11 +484,60 @@ pub fn add_new_default_sheets(opts: &mut InstallOptions) {
             if is_name_tab(&s) {
                 // On for new installs only; existing settings opt in from the names tab.
                 s.enabled = false;
+                if let Some(last_idx) = opts.custom_sheets.iter().rposition(is_name_tab) {
+                    opts.custom_sheets.insert(last_idx + 1, s);
+                } else {
+                    opts.custom_sheets.push(s);
+                }
+            } else if let Some(first_idx) = opts.custom_sheets.iter().position(is_name_tab) {
+                opts.custom_sheets.insert(first_idx, s);
+            } else {
+                opts.custom_sheets.push(s);
             }
-            opts.custom_sheets.push(s);
         }
     }
     opts.known_default_sheets = updated_known.into_iter().collect();
+}
+
+/// One-time repair for `settings.json` corrupted by the v0.7.0 `moveSheet` bug,
+/// which placed all community name tabs at index 0 ahead of every regular sheet.
+pub fn migrate_v070_name_tab_order(opts: &mut InstallOptions) {
+    if opts.sheet_order_migrated {
+        return;
+    }
+
+    let name_count = opts.custom_sheets.iter().filter(|s| is_name_tab(s)).count();
+    let first_non_name = opts.custom_sheets.iter().position(|s| !is_name_tab(s));
+
+    if name_count > 0 && first_non_name == Some(name_count) {
+        let builtin_regular_keys: HashSet<String> = default_sheets()
+            .into_iter()
+            .filter(|s| !is_name_tab(s))
+            .map(|s| sheet_key(&s))
+            .collect();
+
+        let mut builtin_regular = Vec::new();
+        let mut name_tabs = Vec::new();
+        let mut user_custom = Vec::new();
+
+        for s in opts.custom_sheets.drain(..) {
+            if is_name_tab(&s) {
+                name_tabs.push(s);
+            } else if builtin_regular_keys.contains(&sheet_key(&s)) {
+                builtin_regular.push(s);
+            } else {
+                user_custom.push(s);
+            }
+        }
+
+        opts.custom_sheets = builtin_regular
+            .into_iter()
+            .chain(name_tabs)
+            .chain(user_custom)
+            .collect();
+    }
+
+    opts.sheet_order_migrated = true;
 }
 
 pub fn load_options() -> InstallOptions {
@@ -521,6 +577,7 @@ pub fn load_options() -> InstallOptions {
     }
 
     add_new_default_sheets(&mut opts);
+    migrate_v070_name_tab_order(&mut opts);
     opts
 }
 
@@ -723,6 +780,120 @@ mod tests {
 
             let list = delete_profile("p1").unwrap();
             assert!(list.is_empty());
+        });
+    }
+
+    #[test]
+    fn add_new_default_sheets_inserts_regular_before_name_tabs_and_preserves_user_sheets() {
+        let mut opts = InstallOptions::default();
+        // Simulate an older settings state missing built-in "ตรวจทานทั้งเกม" while having a user sheet after name tabs
+        let review_id = "1OOE6UWlNKStiXNJmRq68JjUnvSdxu7tFJ1q-p4npWjQ";
+        opts.custom_sheets.retain(|s| s.sheet_id != review_id);
+        opts.known_default_sheets.retain(|k| k != review_id);
+        opts.custom_sheets.push(CustomSheetConfig {
+            sheet_id: "user-sheet-after-names".into(),
+            name: "User Sheet".into(),
+            enabled: true,
+            ..Default::default()
+        });
+
+        add_new_default_sheets(&mut opts);
+
+        let review_pos = opts
+            .custom_sheets
+            .iter()
+            .position(|s| s.sheet_id == review_id)
+            .unwrap();
+        let first_name_pos = opts.custom_sheets.iter().position(is_name_tab).unwrap();
+        let user_pos = opts
+            .custom_sheets
+            .iter()
+            .position(|s| s.sheet_id == "user-sheet-after-names")
+            .unwrap();
+
+        assert!(review_pos < first_name_pos);
+        assert!(user_pos > first_name_pos);
+    }
+
+    #[test]
+    fn v070_corrupted_order_migrates_once_preserving_user_sheets() {
+        with_temp_data("migrate_v070", || {
+            let defaults = default_sheets();
+            let mut corrupted: Vec<CustomSheetConfig> =
+                defaults.iter().filter(|s| is_name_tab(s)).cloned().collect();
+            corrupted.extend(defaults.iter().filter(|s| !is_name_tab(s)).cloned());
+            corrupted.push(CustomSheetConfig {
+                sheet_id: "user-full-thai".into(),
+                name: "ตรวจทานทั้งเกม (ชื่อไทย)".into(),
+                enabled: true,
+                ..Default::default()
+            });
+
+            let legacy_json = serde_json::json!({
+                "font": "CSPraKas",
+                "custom_sheets": corrupted,
+                "known_default_sheets": defaults.iter().map(sheet_key).collect::<Vec<_>>()
+            });
+            fs::write(settings_path(), legacy_json.to_string()).unwrap();
+
+            let loaded = load_options();
+            assert!(loaded.sheet_order_migrated);
+
+            let first_name_pos = loaded.custom_sheets.iter().position(is_name_tab).unwrap();
+            let last_name_pos = loaded.custom_sheets.iter().rposition(is_name_tab).unwrap();
+            let improve_pos = loaded
+                .custom_sheets
+                .iter()
+                .position(|s| s.sheet_id == "1eDp6YF3kdx9FXc8dfMFhz72QbH9wYJfKRx2gwvD4Wcg")
+                .unwrap();
+            let user_pos = loaded
+                .custom_sheets
+                .iter()
+                .position(|s| s.sheet_id == "user-full-thai")
+                .unwrap();
+
+            assert!(improve_pos < first_name_pos);
+            assert!(user_pos > last_name_pos);
+        });
+    }
+
+    #[test]
+    fn issue34_order_and_already_migrated_order_are_untouched() {
+        with_temp_data("issue34_untouched", || {
+            // Case 1: Issue #34 order (built-ins before name tabs, user sheet after name tabs, flag absent)
+            let mut issue34_sheets = default_sheets();
+            issue34_sheets.push(CustomSheetConfig {
+                sheet_id: "user-full-thai".into(),
+                name: "ตรวจทานทั้งเกม (ชื่อไทย)".into(),
+                enabled: true,
+                ..Default::default()
+            });
+            let json1 = serde_json::json!({
+                "font": "CSPraKas",
+                "custom_sheets": issue34_sheets,
+                "known_default_sheets": default_sheets().iter().map(sheet_key).collect::<Vec<_>>()
+            });
+            fs::write(settings_path(), json1.to_string()).unwrap();
+
+            let loaded1 = load_options();
+            assert!(loaded1.sheet_order_migrated);
+            assert_eq!(loaded1.custom_sheets, issue34_sheets);
+
+            // Case 2: sheet_order_migrated = true, user intentionally moved name tabs to index 0
+            let defaults = default_sheets();
+            let mut intentional_top: Vec<CustomSheetConfig> =
+                defaults.iter().filter(|s| is_name_tab(s)).cloned().collect();
+            intentional_top.extend(defaults.iter().filter(|s| !is_name_tab(s)).cloned());
+            let json2 = serde_json::json!({
+                "font": "CSPraKas",
+                "sheet_order_migrated": true,
+                "custom_sheets": intentional_top,
+                "known_default_sheets": defaults.iter().map(sheet_key).collect::<Vec<_>>()
+            });
+            fs::write(settings_path(), json2.to_string()).unwrap();
+
+            let loaded2 = load_options();
+            assert_eq!(loaded2.custom_sheets, intentional_top);
         });
     }
 }

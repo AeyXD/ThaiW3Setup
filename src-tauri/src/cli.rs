@@ -127,8 +127,16 @@ struct StyleArgs {
 enum Commands {
     /// Locate The Witcher 3 installations
     Detect,
-    /// List custom translation sheets
-    Custom,
+    /// List or reorder custom translation sheets
+    Custom {
+        #[arg(
+            long = "move",
+            num_args = 2,
+            value_names = ["FROM", "TO"],
+            help = "Move sheet FROM to position TO (1-based) and save order"
+        )]
+        move_pos: Option<Vec<usize>>,
+    },
     /// Check GitHub for a newer version of this setup
     CheckUpdate,
     /// Show current mod install status
@@ -406,8 +414,21 @@ fn run_inner() -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        Commands::Custom => {
-            let opts = load_options();
+        Commands::Custom { move_pos } => {
+            let mut opts = load_options();
+            if let Some(pair) = move_pos {
+                let len = opts.custom_sheets.len();
+                let from = pair[0];
+                let to = pair[1];
+                if len == 0 || from < 1 || from > len || to < 1 || to > len {
+                    return Err(format!(
+                        "invalid --move positions {from} {to}: must be within 1..={len}"
+                    ));
+                }
+                let item = opts.custom_sheets.remove(from - 1);
+                opts.custom_sheets.insert(to - 1, item);
+                save_options(&opts).map_err(|e| e.to_string())?;
+            }
             for (i, s) in opts.custom_sheets.iter().enumerate() {
                 let (count, percent) = cached_stats(&s.sheet_id, &s.tab);
                 let mark = if s.enabled { 'x' } else { ' ' };
@@ -422,6 +443,7 @@ fn run_inner() -> Result<ExitCode, String> {
                     sheet_key(s)
                 );
             }
+            println!("\n(priority: lower lines override earlier lines; disabled name tabs do not overwrite earlier custom sheets)");
             Ok(ExitCode::SUCCESS)
         }
         Commands::Status { game, path } => {
@@ -944,5 +966,18 @@ mod tests {
             "/b",
         ])
         .is_err());
+
+        let parsed = Cli::try_parse_from(["ThaiW3Setup", "custom"]).unwrap();
+        match parsed.cmd {
+            Commands::Custom { move_pos } => assert_eq!(move_pos, None),
+            _ => panic!("expected Custom command"),
+        }
+
+        let parsed =
+            Cli::try_parse_from(["ThaiW3Setup", "custom", "--move", "15", "7"]).unwrap();
+        match parsed.cmd {
+            Commands::Custom { move_pos } => assert_eq!(move_pos, Some(vec![15, 7])),
+            _ => panic!("expected Custom command"),
+        }
     }
 }

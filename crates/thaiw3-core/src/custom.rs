@@ -659,8 +659,7 @@ fn merged_overrides_internal(
 ) -> Overrides {
     let enabled: Vec<&CustomSheetConfig> = sheets
         .iter()
-        .filter(|s| s.enabled && !is_name_tab(s))
-        .chain(sheets.iter().filter(|s| is_name_tab(s)))
+        .filter(|s| s.enabled || is_name_tab(s))
         .collect();
     let mut out = Overrides::default();
     let mut pool = HashMap::new();
@@ -707,6 +706,9 @@ fn merged_overrides_internal(
                 default_col
             };
             for (&sid, &row) in &data.rows {
+                if mode.is_empty() && out.strings.contains_key(&sid) {
+                    continue;
+                }
                 out.origins.insert(
                     sid,
                     CellOrigin {
@@ -767,7 +769,7 @@ fn merged_overrides_internal(
                 }
             }
         }
-        apply_marks(&mut out, &data);
+        apply_marks(&mut out, &data, is_name_tab(s) && !s.enabled);
     }
     let _ = noop;
     let _ = sheet_key;
@@ -775,16 +777,22 @@ fn merged_overrides_internal(
     out
 }
 
-fn apply_marks(out: &mut Overrides, data: &CustomData) {
+fn apply_marks(out: &mut Overrides, data: &CustomData, preserve_existing: bool) {
     if data.done.is_empty() {
         return;
     }
     for &sid in &data.done {
+        if preserve_existing && out.strings.contains_key(&sid) {
+            continue;
+        }
         out.done.insert(sid);
         out.excluded.remove(&sid);
         out.missing.remove(&sid);
     }
     for &sid in &data.skipped {
+        if preserve_existing && out.strings.contains_key(&sid) {
+            continue;
+        }
         out.excluded.insert(sid);
         out.done.remove(&sid);
     }
@@ -805,6 +813,9 @@ fn apply_name_tab(out: &mut Overrides, data: &CustomData, mode: &str) {
     all_ids.extend(data.thai.keys().copied());
 
     for sid in all_ids {
+        if mode.is_empty() && out.strings.contains_key(&sid) {
+            continue;
+        }
         out.plain.insert(sid);
         out.legacy_patch.remove(&sid);
         if let Some(val) = shown.get(&sid).filter(|v| !v.is_empty()) {
@@ -861,20 +872,15 @@ mod tests {
     }
 
     #[test]
-    fn name_tabs_win_even_when_listed_before_regular_sheets() {
+    fn default_order_name_tabs_win_over_builtin_sheets() {
         let mut sheets = default_sheets();
-        // Put name tabs BEFORE regular sheets (like settings.json after moveSheet)
-        let mut reordered: Vec<CustomSheetConfig> =
-            sheets.iter().filter(|s| is_name_tab(s)).cloned().collect();
-        reordered.extend(sheets.iter().filter(|s| !is_name_tab(s)).cloned());
-        for s in &mut reordered {
+        for s in &mut sheets {
             if is_name_tab(s) {
                 s.enabled = s.tab == TAB_CHARACTERS;
-            } else if s.sheet_id == "1eDp6YF3kdx9FXc8dfMFhz72QbH9wYJfKRx2gwvD4Wcg" {
+            } else if s.sheet_id == LEGACY_IMPROVE_SHEET_ID {
                 s.enabled = true;
             }
         }
-        sheets = reordered;
 
         let ov = merged_overrides_with_online(&sheets, false, false, &noop);
         // 162823 ("Yennefer") is in ชื่อตัวละคร; must keep its name-tab value and plain flag
@@ -883,6 +889,120 @@ mod tests {
             .strings
             .get(&162823)
             .is_some_and(|v| v.contains("เยนเนเฟอร์")));
+        // 1048439 overlaps between ปรับปรุงการแปล ("ท่านดยุค") and ชื่อตัวละคร ("Duke (ดยุก)")
+        assert_eq!(ov.strings.get(&1048439).map(String::as_str), Some("Duke (ดยุก)"));
+    }
+
+    fn with_temp_custom_data<F: FnOnce()>(name: &str, f: F) {
+        struct EnvGuard {
+            dir: PathBuf,
+            prev: Option<std::ffi::OsString>,
+        }
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                match self.prev.take() {
+                    Some(v) => unsafe { std::env::set_var("THAIW3SETUP_DATA", v) },
+                    None => unsafe { std::env::remove_var("THAIW3SETUP_DATA") },
+                }
+                let _ = fs::remove_dir_all(&self.dir);
+            }
+        }
+        let _lock = crate::paths::TEST_ENV_LOCK.lock().unwrap();
+        let dir = std::env::temp_dir().join(format!("thaiw3_custom_{name}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let prev = std::env::var_os("THAIW3SETUP_DATA");
+        unsafe { std::env::set_var("THAIW3SETUP_DATA", &dir) };
+        let _guard = EnvGuard { dir, prev };
+        f();
+    }
+
+    #[test]
+    fn sheet_after_name_tabs_wins_over_enabled_and_disabled_name_tabs() {
+        with_temp_custom_data("after_names", || {
+            let mut data = CustomData::default();
+            data.title = "ตรวจทานทั้งเกม (ชื่อไทย)".into();
+            data.tr_col = "C".into();
+            data.ids = vec![162823, 159055, 170749];
+            data.strings.insert(162823, "เยนนิเฟอร์ (กำหนดเอง)".into());
+            data.strings.insert(159055, "ลอร์ดแห่งอันด์วิก".into());
+            data.strings.insert(170749, "จอห์นนี่".into());
+            data.rows.insert(162823, 2);
+            data.rows.insert(159055, 3);
+            data.rows.insert(170749, 4);
+            save_custom(&cache_path("custom-full-thai", ""), &data, now_secs()).unwrap();
+
+            let mut sheets = default_sheets();
+            for s in &mut sheets {
+                if is_name_tab(s) {
+                    s.enabled = s.tab == TAB_CHARACTERS;
+                }
+            }
+            sheets.push(CustomSheetConfig {
+                sheet_id: "custom-full-thai".into(),
+                name: "ตรวจทานทั้งเกม (ชื่อไทย)".into(),
+                enabled: true,
+                ..Default::default()
+            });
+
+            let ov = merged_overrides_with_online(&sheets, false, false, &noop);
+            assert_eq!(
+                ov.strings.get(&162823).map(String::as_str),
+                Some("เยนนิเฟอร์ (กำหนดเอง)")
+            );
+            assert_eq!(
+                ov.strings.get(&159055).map(String::as_str),
+                Some("ลอร์ดแห่งอันด์วิก")
+            );
+            assert_eq!(ov.strings.get(&170749).map(String::as_str), Some("จอห์นนี่"));
+            assert!(!ov.keep_english.contains(&162823));
+            assert!(!ov.keep_english.contains(&159055));
+            assert!(!ov.keep_english.contains(&170749));
+            assert_eq!(
+                ov.origins.get(&159055).map(|o| o.sheet_id.as_str()),
+                Some("custom-full-thai")
+            );
+        });
+    }
+
+    #[test]
+    fn disabled_name_tab_does_not_overwrite_earlier_custom_sheet() {
+        with_temp_custom_data("disabled_name_preserve", || {
+            let mut data = CustomData::default();
+            data.title = "ชีตก่อนแท็บชื่อ".into();
+            data.tr_col = "C".into();
+            data.ids = vec![159055];
+            data.strings.insert(159055, "ลอร์ดแห่งอันด์วิก".into());
+            data.rows.insert(159055, 2);
+            save_custom(&cache_path("custom-before-names", ""), &data, now_secs()).unwrap();
+
+            let mut sheets = vec![CustomSheetConfig {
+                sheet_id: "custom-before-names".into(),
+                name: "ชีตก่อนแท็บชื่อ".into(),
+                enabled: true,
+                ..Default::default()
+            }];
+            for mut s in default_sheets() {
+                if is_name_tab(&s) {
+                    s.enabled = false;
+                    sheets.push(s);
+                }
+            }
+
+            let ov = merged_overrides_with_online(&sheets, false, false, &noop);
+            // 159055 was translated by custom-before-names -> preserved even though TAB_QUESTS is disabled
+            assert_eq!(
+                ov.strings.get(&159055).map(String::as_str),
+                Some("ลอร์ดแห่งอันด์วิก")
+            );
+            assert!(!ov.keep_english.contains(&159055));
+            assert_eq!(
+                ov.origins.get(&159055).map(|o| o.sheet_id.as_str()),
+                Some("custom-before-names")
+            );
+            // 170874 is in bundled TAB_QUESTS and not in custom-before-names -> still forced keep_english
+            assert!(ov.keep_english.contains(&170874));
+            assert!(!ov.strings.contains_key(&170874));
+        });
     }
 
     #[test]

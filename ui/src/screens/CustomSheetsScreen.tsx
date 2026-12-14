@@ -6,11 +6,22 @@ import {
   ExternalLink,
   Plus,
   RefreshCw,
+  RotateCcw,
+  Tags,
   Trash2,
 } from "lucide-react";
 import { Badge, Banner, Button, Input, Panel, Select, type Tone } from "../design/primitives";
 import { addCustomSheet, listCustomSheetsStats, openExternalUrl } from "../lib/ipc";
 import { isCommunityNameTab } from "../lib/optionsDiff";
+import {
+  NAME_GROUP_KEY,
+  appendCustomSheet,
+  buildPriorityRows,
+  isDefaultPriorityOrder,
+  movePriorityRow,
+  resetPriorityOrder,
+  sheetKey,
+} from "../lib/sheetOrder";
 import type { CustomSheetConfig, InstallOptions, SheetStats } from "../lib/types";
 
 const INLINE_NAME_TABS = new Set(["ชื่อตัวละคร", "ชื่อเมือง", "ชื่อมอนสเตอร์"]);
@@ -45,7 +56,7 @@ export function CustomSheetsScreen({
   const [error, setError] = useState("");
   const [refreshTick, setRefreshTick] = useState(0);
 
-  const keyOf = (s: CustomSheetConfig) => (s.tab ? `${s.sheet_id}#${s.tab}` : s.sheet_id);
+  const keyOf = sheetKey;
 
   useEffect(() => {
     let alive = true;
@@ -80,7 +91,12 @@ export function CustomSheetsScreen({
 
   const sheets = options.custom_sheets;
   const nameSheets = useMemo(() => sheets.filter(isCommunityNameTab), [sheets]);
-  const otherSheets = useMemo(() => sheets.filter((s) => !isCommunityNameTab(s)), [sheets]);
+  const priorityRows = useMemo(() => buildPriorityRows(sheets), [sheets]);
+  const nameGroupIdx = useMemo(
+    () => priorityRows.findIndex((r) => r.kind === "name_group"),
+    [priorityRows],
+  );
+  const isDefaultOrder = useMemo(() => isDefaultPriorityOrder(sheets), [sheets]);
 
   const allNamesEnabled = nameSheets.length > 0 && nameSheets.every((s) => s.enabled);
   const allNamesThaiOnly =
@@ -95,17 +111,18 @@ export function CustomSheetsScreen({
     });
   };
 
-  const moveSheet = (target: CustomSheetConfig, delta: number) => {
-    const tk = keyOf(target);
-    const idx = otherSheets.findIndex((s) => keyOf(s) === tk);
-    const nextIdx = idx + delta;
-    if (idx < 0 || nextIdx < 0 || nextIdx >= otherSheets.length) return;
-    const reordered = [...otherSheets];
-    const [removed] = reordered.splice(idx, 1);
-    reordered.splice(nextIdx, 0, removed);
-    onUpdateOptions({ custom_sheets: [...reordered, ...nameSheets] });
-    setRecentlyMovedKey(tk);
-    window.setTimeout(() => setRecentlyMovedKey((cur) => (cur === tk ? null : cur)), 550);
+  const moveRow = (rowKey: string, delta: -1 | 1) => {
+    const next = movePriorityRow(sheets, rowKey, delta);
+    if (next === sheets) return;
+    onUpdateOptions({ custom_sheets: next });
+    setRecentlyMovedKey(rowKey);
+    window.setTimeout(() => setRecentlyMovedKey((cur) => (cur === rowKey ? null : cur)), 550);
+  };
+
+  const handleResetOrder = () => {
+    if (isDefaultOrder) return;
+    onUpdateOptions({ custom_sheets: resetPriorityOrder(sheets) });
+    onNotify?.("คืนค่าลำดับคำแปลเสริมเป็นค่าเริ่มต้นแล้ว", "neutral");
   };
 
   const removeSheet = (target: CustomSheetConfig) => {
@@ -150,7 +167,7 @@ export function CustomSheetsScreen({
       if (exists) {
         setError("มีชีตนี้อยู่ในรายการแล้ว");
       } else {
-        onUpdateOptions({ custom_sheets: [...otherSheets, created, ...nameSheets] });
+        onUpdateOptions({ custom_sheets: appendCustomSheet(sheets, created) });
         setUrlInput("");
         setNameInput("");
         setTabInput("");
@@ -172,7 +189,7 @@ export function CustomSheetsScreen({
       {nameSheets.length > 0 && (
         <Panel
           title="ชื่อเฉพาะจากชุมชน (ตัวละคร เมือง เควส สกิล มอนสเตอร์ ไอเทม เกวนต์)"
-          subtitle="หมวดที่ปิดไว้ หรือคำที่ยังไม่มีคำแปล จะแสดงเป็นภาษาอังกฤษตามเกม"
+          subtitle="หมวดที่ปิดไว้จะไม่ทับคำแปลของชีตเสริมที่เปิดอยู่ และจะคงภาษาอังกฤษเฉพาะส่วนที่มาจากคำแปลหลัก"
           actions={
             <div className="flex flex-wrap items-center gap-2">
               <Button
@@ -285,28 +302,95 @@ export function CustomSheetsScreen({
         title="ชุดคำแปลเสริมตามลำดับ"
         subtitle="เปิด/ปิด หรือเลื่อนลำดับความสำคัญบน-ล่างได้ตามต้องการ"
         actions={
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={refreshing}
-            onClick={() => setRefreshTick((t) => t + 1)}
-          >
-            <RefreshCw
-              className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
-              strokeWidth={1.5}
-            />
-            {refreshing ? "กำลังโหลด..." : "รีเฟรชสถิติ"}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={isDefaultOrder}
+              onClick={handleResetOrder}
+            >
+              <RotateCcw className="h-4 w-4" strokeWidth={1.5} />
+              คืนค่าลำดับเริ่มต้น
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={refreshing}
+              onClick={() => setRefreshTick((t) => t + 1)}
+            >
+              <RefreshCw
+                className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
+                strokeWidth={1.5}
+              />
+              {refreshing ? "กำลังโหลด..." : "รีเฟรชสถิติ"}
+            </Button>
+          </div>
         }
       >
         <div className="divide-y divide-[var(--border-subtle)]">
-          {otherSheets.map((s, idx) => {
-            const k = keyOf(s);
+          {priorityRows.map((row, idx) => {
+            const isFirst = idx === 0;
+            const isLast = idx === priorityRows.length - 1;
+            const isMoved = recentlyMovedKey === row.key;
+
+            if (row.kind === "name_group") {
+              const enabledCount = row.sheets.filter((ns) => ns.enabled).length;
+              return (
+                <div
+                  key={row.key}
+                  className={`flex flex-wrap items-center justify-between gap-3 py-3 px-2.5 -mx-2.5 rounded-[var(--radius-control)] bg-[var(--surface-sunken)]/70 transition-colors duration-[var(--motion-fast)] ${
+                    isMoved ? "tw-pulse-once" : ""
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <Tags
+                      className="h-4 w-4 shrink-0 text-[var(--accent-primary)]"
+                      strokeWidth={1.5}
+                    />
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-medium text-[var(--ink-primary)]">
+                        ชื่อเฉพาะจากชุมชน
+                      </div>
+                      <div className="truncate text-xs text-[var(--ink-muted)]">
+                        ตั้งค่าหมวดและโหมดภาษาจากกล่องด้านบน · ชีตที่อยู่ด้านล่างแถวนี้จะทับชื่อเฉพาะได้
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <Badge tone={enabledCount > 0 ? "ok" : "neutral"}>
+                      เปิด {enabledCount}/{row.sheets.length} หมวด
+                    </Badge>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      title="เลื่อนขึ้น"
+                      aria-label="เลื่อนขึ้น"
+                      disabled={isFirst}
+                      onClick={() => moveRow(NAME_GROUP_KEY, -1)}
+                    >
+                      <ArrowUp className="h-4 w-4" strokeWidth={1.5} />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      title="เลื่อนลง"
+                      aria-label="เลื่อนลง"
+                      disabled={isLast}
+                      onClick={() => moveRow(NAME_GROUP_KEY, 1)}
+                    >
+                      <ArrowDown className="h-4 w-4" strokeWidth={1.5} />
+                    </Button>
+                  </div>
+                </div>
+              );
+            }
+
+            const s = row.sheet;
+            const k = row.key;
             const st = stats[k];
             const sheetUrl = `https://docs.google.com/spreadsheets/d/${s.sheet_id}`;
-            const isFirst = idx === 0;
-            const isLast = idx === otherSheets.length - 1;
-            const isMoved = recentlyMovedKey === k;
+            const overridesNames = nameGroupIdx >= 0 && idx > nameGroupIdx;
             return (
               <div
                 key={k}
@@ -322,8 +406,15 @@ export function CustomSheetsScreen({
                     className="h-4 w-4 accent-[var(--accent-primary)]"
                   />
                   <div className="min-w-0">
-                    <div className="truncate text-sm font-medium text-[var(--ink-primary)]">
-                      {s.name || s.sheet_id}
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="truncate text-sm font-medium text-[var(--ink-primary)]">
+                        {s.name || s.sheet_id}
+                      </span>
+                      {overridesNames && (
+                        <span className="shrink-0">
+                          <Badge tone={s.enabled ? "accent" : "neutral"}>ทับชื่อเฉพาะ</Badge>
+                        </span>
+                      )}
                     </div>
                     <div className="truncate font-mono text-xs text-[var(--ink-muted)]">
                       {s.sheet_id.slice(0, 14)}…{s.tab ? ` #${s.tab}` : ""}
@@ -346,7 +437,7 @@ export function CustomSheetsScreen({
                     title="เลื่อนขึ้น"
                     aria-label="เลื่อนขึ้น"
                     disabled={isFirst}
-                    onClick={() => moveSheet(s, -1)}
+                    onClick={() => moveRow(k, -1)}
                   >
                     <ArrowUp className="h-4 w-4" strokeWidth={1.5} />
                   </Button>
@@ -356,7 +447,7 @@ export function CustomSheetsScreen({
                     title="เลื่อนลง"
                     aria-label="เลื่อนลง"
                     disabled={isLast}
-                    onClick={() => moveSheet(s, 1)}
+                    onClick={() => moveRow(k, 1)}
                   >
                     <ArrowDown className="h-4 w-4" strokeWidth={1.5} />
                   </Button>
