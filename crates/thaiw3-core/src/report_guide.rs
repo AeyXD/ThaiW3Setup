@@ -12,7 +12,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::compat::OK;
-use crate::game_detect::{identify, EDITION_UNKNOWN};
+use crate::game_detect::{identify, is_xbox_build, EDITION_UNKNOWN, EDITION_XBOX_UNSUPPORTED};
 use crate::installer::{
     foreign_thai_mods, legacy_mods, renamed_our_mods, status as install_status, OUR_MODS,
 };
@@ -386,6 +386,17 @@ static VAGUE_PHRASES_SORTED: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "ติดตั้งแล้วไม่ขึ้น",
         "ติดตั้งแล้วไม่ได้",
         "ติดตั้งแล้วไม่เปลี่ยน",
+        "ติดตั้งแล้วไม่แสดง",
+        "ติดตั้งเสร็จแล้ว",
+        "ลงเสร็จแล้ว",
+        "อัปเดตเสร็จแล้ว",
+        "ติดตั้งเรียบร้อยแล้ว",
+        "ลงเรียบร้อยแล้ว",
+        "ติดตั้งเรียบร้อย",
+        "ลงเรียบร้อย",
+        "เสร็จแล้ว",
+        "เรียบร้อยแล้ว",
+        "เรียบร้อย",
         "ใช้งานไม่ได้",
         "ใช้ไม่ได้",
         "ใช้ไม่ใด้",
@@ -397,6 +408,18 @@ static VAGUE_PHRASES_SORTED: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         "เปิดไม่ได้",
         "เล่นไม่ได้",
         "โหลดไม่ได้",
+        "ไม่แสดงผล",
+        "ไม่แสดง",
+        "ไม่โชว์",
+        "ไม่ออก",
+        "ยังไม่แสดง",
+        "ยังไม่ขึ้น",
+        "ยังไม่เปลี่ยน",
+        "ยังไม่เป็น",
+        "ยังเป็นภาษาอังกฤษ",
+        "ยังเป็นอังกฤษ",
+        "เป็นภาษาอังกฤษ",
+        "เป็นอังกฤษ",
         "ไม่ขึ้น",
         "ไม่เป็น",
         "ไม่ติด",
@@ -513,6 +536,15 @@ pub fn validate_report_input(
                 hint: "เลือกตัวเลือกที่ใกล้เคียงกับอาการที่เจอมากที่สุด".to_string(),
             };
         }
+    }
+
+    if answers.values().any(|v| v.to_ascii_lowercase().contains("xbox")) {
+        return ValidationResult {
+            ok: false,
+            field: "xbox_unsupported".to_string(),
+            message: "เกมเวอร์ชัน Xbox PC / Microsoft Store ไม่รองรับการลงม็อดภาษาไทยจากภายนอก".to_string(),
+            hint: "ตัวเกมจากแอป Xbox / Microsoft Store (Xbox Play Anywhere) ไม่โหลดโฟลเดอร์ mods และรองรับเฉพาะม็อดผ่านเมนู Mods ในเกมเท่านั้น จึงไม่ต้องส่งรายงานปัญหานี้ แนะนำให้ใช้ตัวเกมจาก Steam, GOG หรือ Epic Games แทน".to_string(),
+        };
     }
 
     let cleaned = note.trim();
@@ -651,6 +683,13 @@ pub fn diagnose_quick_fixes(game_path: &str, current_slot: Option<&str>) -> Vec<
                 code: "game_folder".to_string(),
                 title: "ยังไม่ได้เลือกโฟลเดอร์เกมที่รองรับ".to_string(),
                 body: "กลับไปหน้าหลักแล้วกดปุ่ม \"เลือก...\" เพื่อชี้ไปที่โฟลเดอร์หลักของเกม The Witcher 3 รุ่น Remastered".to_string(),
+            });
+        }
+        Some(ref g) if g.edition == EDITION_XBOX_UNSUPPORTED || is_xbox_build(&g.path) => {
+            hints.push(QuickFixHint {
+                code: "xbox_unsupported".to_string(),
+                title: "เกมเวอร์ชัน Xbox PC / Microsoft Store ไม่รองรับการลงม็อดจากภายนอก".to_string(),
+                body: "ตัวเกมจากแอป Xbox / Microsoft Store (Xbox Play Anywhere) จะไม่โหลดม็อดที่วางในโฟลเดอร์ mods และรองรับเฉพาะม็อดจากเมนู Mods ในเกมเท่านั้น จึงไม่สามารถใช้ตัวติดตั้งภาษาไทยนี้ได้ แนะนำให้ใช้ตัวเกมจาก Steam, GOG หรือ Epic Games แทน".to_string(),
             });
         }
         Some(ref g) if g.edition == EDITION_UNKNOWN || !g.supported() => {
@@ -1040,6 +1079,9 @@ mod tests {
             "ลงแล้วใช้ไม่ได้ครับ",
             "ลงแล้วใช้ไม่ได้ ไม่ขึ้นภาษาไทย ช่วยหน่อยครับ",
             "ลงแล้วไม่ขึ้นภาษาไทยเลยครับ แอดมินช่วยดูให้หน่อย",
+            "ติดตั้งเสร็จแล้ว ไม่แสดงภาษาไทย",
+            "ลงเสร็จแล้ว ยังเป็นภาษาอังกฤษ",
+            "ติดตั้งเรียบร้อยแล้ว ไม่โชว์ภาษาไทยเลยครับ",
             "กกกกกกกกกกกกกกกกกกกกกกกกกก",
             "....................!!!!",
             "121212121212121212121212",
@@ -1051,6 +1093,11 @@ mod tests {
         let good = "กดติดตั้งเสร็จแล้ว เข้าเกมผ่าน Steam ไปตั้งค่าเลือกคำว่า ไทย แล้ว แต่พอโหลดเซฟเข้ามาเมนูและซับยังเป็นอังกฤษทั้งหมด";
         let ok_res = validate_report_input("no_thai", &full, good);
         assert!(ok_res.ok, "unexpected failure: {:?}", ok_res);
+
+        let mut xbox_ans = full.clone();
+        xbox_ans.insert("store".into(), "Xbox / Microsoft Store".into());
+        let xbox_res = validate_report_input("no_thai", &xbox_ans, good);
+        assert!(!xbox_res.ok && xbox_res.field == "xbox_unsupported");
     }
 
     #[test]
@@ -1063,6 +1110,23 @@ mod tests {
                 assert!(!low.contains(jargon), "jargon {jargon} in {:?}", h);
             }
         }
+
+        let dir = std::env::temp_dir().join(format!(
+            "thaiw3_rg_xbox_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let content = dir.join("XboxGames/The Witcher 3/Content");
+        std::fs::create_dir_all(content.join("content/content0")).unwrap();
+        std::fs::create_dir_all(content.join("bin/gaming.desktop.x64")).unwrap();
+        let xbox_hints = diagnose_quick_fixes(content.to_str().unwrap(), Some("en"));
+        assert!(xbox_hints.iter().any(|h| h.code == "xbox_unsupported"));
+        for h in &xbox_hints {
+            let low = format!("{} {}", h.title, h.body).to_ascii_lowercase();
+            for jargon in ["w3strings", "redswf", "mods.settings", "traceback"] {
+                assert!(!low.contains(jargon), "jargon {jargon} in {:?}", h);
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

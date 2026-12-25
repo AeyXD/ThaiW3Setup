@@ -120,6 +120,12 @@ export function ReportDialog({ open, onClose, gamePath, options, capturedError =
   }, [open, gamePath, options, capturedError]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const currentCat = categories.find((c) => c.id === categoryId) ?? null;
+  const isXboxHint = hints.some((h) => h.code === "xbox_unsupported");
+  const isXboxAnswer = Object.values(answers).some((v) => v.toLowerCase().includes("xbox"));
+  const isXboxBlockedCategory = currentCat
+    ? ["no_thai", "install", "crash"].includes(currentCat.id)
+    : false;
+  const xboxBlocked = isXboxAnswer || (isXboxHint && isXboxBlockedCategory);
   const noteTrimmedLen = note.trim().length;
   const hasDraft = Boolean(
     noteTrimmedLen > 0 || attachments.length > 0 || Object.keys(answers).length > 0,
@@ -169,6 +175,7 @@ export function ReportDialog({ open, onClose, gamePath, options, capturedError =
   };
 
   const handleSubmit = async () => {
+    if (xboxBlocked) return;
     setSubmitError("");
     const check = await validateReport(categoryId, answers, note);
     setValidation(check);
@@ -239,7 +246,11 @@ export function ReportDialog({ open, onClose, gamePath, options, capturedError =
               <ArrowLeft className="h-4 w-4" strokeWidth={1.5} />
               ย้อนกลับ
             </Button>
-            <Button variant="primary" disabled={submitting} onClick={() => void handleSubmit()}>
+            <Button
+              variant="primary"
+              disabled={submitting || xboxBlocked}
+              onClick={() => void handleSubmit()}
+            >
               <Send className="h-4 w-4" strokeWidth={1.5} />
               {submitting ? "กำลังส่งรายงาน..." : "ส่งรายงานปัญหา"}
             </Button>
@@ -262,7 +273,11 @@ export function ReportDialog({ open, onClose, gamePath, options, capturedError =
                 ตรวจสอบเบื้องต้น (อาจแก้ไขได้ทันที)
               </div>
               {hints.map((h) => (
-                <Banner key={h.code} tone="warn" title={h.title}>
+                <Banner
+                  key={h.code}
+                  tone={h.code === "xbox_unsupported" ? "bad" : "warn"}
+                  title={h.title}
+                >
                   {h.body}
                 </Banner>
               ))}
@@ -319,6 +334,15 @@ export function ReportDialog({ open, onClose, gamePath, options, capturedError =
               เปลี่ยนหัวข้อ
             </Button>
           </div>
+
+          {xboxBlocked && (
+            <Banner tone="bad" title="เกมเวอร์ชัน Xbox PC / Microsoft Store ไม่รองรับการลงม็อดจากภายนอก">
+              ตัวเกมจากแอป Xbox / Microsoft Store (Xbox Play Anywhere) ไม่โหลดม็อดจากโฟลเดอร์{" "}
+              <code className="font-mono">mods</code> และรองรับเฉพาะม็อดผ่านเมนู Mods ในเกม (mod.io)
+              เท่านั้น จึงไม่สามารถใช้งานตัวติดตั้งนี้และไม่ต้องส่งรายงานปัญหานี้ครับ แนะนำให้ใช้ตัวเกมจาก{" "}
+              <strong>Steam, GOG หรือ Epic Games</strong> แทน
+            </Banner>
+          )}
 
           {capturedError && (
             <Banner tone="bad" title="ข้อผิดพลาดล่าสุดที่พบ">

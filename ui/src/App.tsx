@@ -117,22 +117,7 @@ export function App() {
     };
   }, []);
 
-  // Auto-select Xbox "en" slot on first-time setup when an Xbox game store is detected
-  const currentStore = ws.currentGame?.store ?? "";
   const isInstalled = Boolean(ws.status?.installed);
-  const currentSlot = ws.options?.slot;
-  useEffect(() => {
-    if (
-      ws.ready &&
-      ws.options &&
-      ws.status !== null &&
-      !isInstalled &&
-      currentStore.toLowerCase().includes("xbox") &&
-      currentSlot === "tr"
-    ) {
-      ws.updateOptions({ slot: "en" });
-    }
-  }, [ws.ready, ws.status, isInstalled, currentStore, currentSlot]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const anyModalOpen = Boolean(
     reportOpen || updateOpen || aboutOpen || logoWipOpen || surveyOpen || confirmState || resultModal,

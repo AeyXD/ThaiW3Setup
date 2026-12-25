@@ -132,9 +132,37 @@ export function InstallScreen({
   }, [currentGame?.supported, options, fontAtlas]);
 
   if (!currentGame || !currentGame.supported) {
+    const isXboxUnsupported = currentGame?.edition === "xbox_unsupported";
     return (
       <div className="mx-auto max-w-2xl space-y-4 py-4">
-        {currentGame && !currentGame.supported && (
+        {currentGame && !currentGame.supported && isXboxUnsupported && (
+          <Banner tone="bad" title="ไม่รองรับตัวเกมจากแอป Xbox / Microsoft Store">
+            <div className="space-y-2.5">
+              <p className="m-0">
+                ตัวเกมเวอร์ชัน Xbox App / Microsoft Store (Xbox Play Anywhere) บน PC
+                จะไม่โหลดม็อดที่วางไว้ในโฟลเดอร์ <code className="font-mono">mods</code> ภายนอก
+                และรองรับเฉพาะม็อดผ่านเมนู Mods ในเกม (mod.io) เท่านั้น
+                จึงไม่สามารถใช้งานตัวติดตั้งภาษาไทยนี้ได้ แนะนำให้ใช้ตัวเกมจาก{" "}
+                <strong>Steam, GOG หรือ Epic Games</strong> แทนครับ
+              </p>
+              {status?.installed && (
+                <div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={busy}
+                    onClick={onUninstall}
+                  >
+                    <Trash2 className="h-3.5 w-3.5 text-[var(--status-bad)]" strokeWidth={1.5} />
+                    ถอนไฟล์ภาษาไทยที่ค้างอยู่ออก
+                  </Button>
+                </div>
+              )}
+            </div>
+          </Banner>
+        )}
+
+        {currentGame && !currentGame.supported && !isXboxUnsupported && (
           <Banner tone="bad" title="โฟลเดอร์เกมนี้ยังไม่รองรับ">
             {currentGame.label} — กรุณาเลือกโฟลเดอร์หลักของเกม The Witcher 3 รุ่น Remastered (5.x)
           </Banner>
@@ -167,7 +195,11 @@ export function InstallScreen({
                         </div>
                       </div>
                       <Badge tone={g.supported ? "ok" : "bad"}>
-                        {g.supported ? `v${g.version || "5.x"}` : g.edition}
+                        {g.supported
+                          ? `v${g.version || "5.x"}`
+                          : g.edition === "xbox_unsupported"
+                          ? "ไม่รองรับ (Xbox)"
+                          : g.edition}
                       </Badge>
                     </button>
                   ))}
@@ -210,7 +242,6 @@ export function InstallScreen({
     fontsMeta?.fonts.find((f) => f.key === key)?.label ?? key;
   const activeFontLabel = formatFontSummary(options, fontLabelFor);
   const nameCounts = countEnabledNameTabs(options);
-  const isXboxStore = Boolean(currentGame.store?.toLowerCase().includes("xbox"));
 
   const primaryLabel = !status?.installed
     ? "ติดตั้งภาษาไทย"
@@ -285,12 +316,6 @@ export function InstallScreen({
             ))}
           </ul>
           เมื่อกดติดตั้ง โปรแกรมจะถามยืนยันเพื่อจัดการม็อดเหล่านี้อัตโนมัติ
-        </Banner>
-      )}
-
-      {isXboxStore && options.slot === "en" && (
-        <Banner tone="neutral" title="ตั้งค่าสำหรับเกมจาก Xbox PC">
-          โปรแกรมเลือกใช้ช่องภาษา English อัตโนมัติ หลังติดตั้งแล้วสามารถเข้าเกมเล่นภาษาไทยได้ทันที
         </Banner>
       )}
 

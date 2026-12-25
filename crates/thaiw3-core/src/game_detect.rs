@@ -15,6 +15,7 @@ pub const STEAM_APP_ID: &str = "292030";
 pub const EDITION_REMASTERED: &str = "remastered";
 pub const EDITION_NEXTGEN: &str = "nextgen";
 pub const EDITION_CLASSIC: &str = "classic";
+pub const EDITION_XBOX_UNSUPPORTED: &str = "xbox_unsupported";
 pub const EDITION_UNKNOWN: &str = "unknown";
 pub const XBOX_BIN: &str = "gaming.desktop.x64";
 
@@ -30,6 +31,9 @@ pub fn edition_label(edition: &str) -> &'static str {
         EDITION_REMASTERED => "The Witcher 3: Wild Hunt - Remastered",
         EDITION_NEXTGEN => "The Witcher 3 Next-Gen (4.x) - ให้ใช้ w3tu ตัวเดิม",
         EDITION_CLASSIC => "The Witcher 3 เวอร์ชันเก่า (1.3x) - ไม่รองรับ",
+        EDITION_XBOX_UNSUPPORTED => {
+            "The Witcher 3 (Xbox PC / Microsoft Store) - ไม่รองรับม็อดจากภายนอก"
+        }
         _ => "ไม่พบเกม The Witcher 3 ในโฟลเดอร์นี้",
     }
 }
@@ -222,8 +226,15 @@ fn find_exe(p: &Path) -> Option<PathBuf> {
     candidates.into_iter().next()
 }
 
-fn is_xbox_build(p: &Path) -> bool {
-    p.join("bin").join(XBOX_BIN).is_dir()
+pub fn is_xbox_build(p: &Path) -> bool {
+    if p.join("bin").join(XBOX_BIN).is_dir() {
+        return true;
+    }
+    p.components().any(|c| {
+        c.as_os_str().to_str().is_some_and(|s| {
+            s.eq_ignore_ascii_case("xboxgames") || s.eq_ignore_ascii_case("windowsapps")
+        })
+    })
 }
 
 fn is_game_dir(p: &Path) -> bool {
@@ -317,28 +328,36 @@ where
         .and_then(|s| s.parse::<u32>().ok())
         .unwrap_or(0);
 
-    let edition = if major >= 5 {
+    let edition = if xbox {
+        EDITION_XBOX_UNSUPPORTED
+    } else if major >= 5 {
         EDITION_REMASTERED
     } else if major == 4 {
         EDITION_NEXTGEN
     } else if major > 0 {
         EDITION_CLASSIC
-    } else if (launcher_remastered(&p) || xbox) && split.is_empty() {
+    } else if launcher_remastered(&p) && split.is_empty() {
         EDITION_REMASTERED
-    } else if xbox || p.join("bin/x64_dx12/witcher3.exe").exists() {
+    } else if p.join("bin/x64_dx12/witcher3.exe").exists() {
         EDITION_NEXTGEN
     } else {
         EDITION_CLASSIC
     };
 
-    if xbox && version.is_empty() {
-        tracing::info!(?p, %edition, "Xbox build without readable exe; inferred from content layout");
+    if xbox {
+        tracing::info!(?p, %edition, "Xbox PC / Microsoft Store build detected (external mods unsupported)");
     }
+
+    let resolved_store = if xbox && store.is_empty() {
+        "Xbox".to_string()
+    } else {
+        store.to_string()
+    };
 
     let mut info = GameInfo {
         path: p.clone(),
         edition: edition.to_string(),
-        store: store.to_string(),
+        store: resolved_store,
         notes: Vec::new(),
         version,
         stale_content: Vec::new(),
@@ -775,7 +794,9 @@ mod tests {
         .unwrap();
         std::fs::remove_file(p_xbox.join("Content/bin/gaming.desktop.x64/witcher3.exe")).unwrap();
         let gx = identify_with_version_fn(&p_xbox, "", |_| String::new());
-        assert_eq!(gx.edition, EDITION_REMASTERED);
+        assert_eq!(gx.edition, EDITION_XBOX_UNSUPPORTED);
+        assert!(!gx.supported());
+        assert_eq!(gx.store, "Xbox");
         assert_eq!(gx.path, p_xbox.join("Content"));
         assert_eq!(game_root(&p_xbox.join("Content/bin/gaming.desktop.x64")), p_xbox.join("Content"));
 
